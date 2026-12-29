@@ -85,11 +85,12 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Android NDK and Build 32-bit APK
+      - name: Build APK 32-bit
         working-directory: android
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
+          mkdir -p $ANDROID_HOME/licenses
+          echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > $ANDROID_HOME/licenses/android-sdk-license
+          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > $ANDROID_HOME/licenses/android-sdk-preview-license
           ./gradlew assembleNormalOptimizedRelease -PabiFilters=armeabi-v7a
 
       - name: Upload APK
