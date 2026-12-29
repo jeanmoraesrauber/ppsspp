@@ -31,7 +31,7 @@ jobs:
       - name: Aplicar PSP Pro (Icone P&B + Interface P&B + Otimizacoes TVBox)
         run: |
           pip install -q Pillow
-          cat << 'EOF' > apply_patch.py
+          python3 -c '
           import sys, glob, re
           from PIL import Image, ImageEnhance
 
@@ -56,7 +56,7 @@ jobs:
           for xml_path in glob.glob("android/res/**/strings.xml", recursive=True):
               with open(xml_path, "r", encoding="utf-8") as f:
                   xml = f.read()
-              new_xml = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\1PSP Pro\2', xml)
+              new_xml = re.sub(r"(<string name=\"app_name\"[^>]*>).*?(</string>)", r"\1PSP Pro\2", xml)
               if new_xml != xml:
                   with open(xml_path, "w", encoding="utf-8") as f:
                       f.write(new_xml)
@@ -67,7 +67,7 @@ jobs:
               config_h = f.read()
 
           def has_var(var_name):
-              return re.search(r'\b' + re.escape(var_name) + r'\b', config_h) is not None
+              return re.search(r"\b" + re.escape(var_name) + r"\b", config_h) is not None
 
           def safe_lines(lines_dict):
               out = []
@@ -98,7 +98,7 @@ jobs:
           ui_insert = pos - 1
 
           ui_vars = {
-              "sThemeName": 'g_Config.sThemeName = "Dark";',
+              "sThemeName": "g_Config.sThemeName = \"Dark\";",
               "iBackgroundAnimation": "g_Config.iBackgroundAnimation = 0;",
               "fUITint": "g_Config.fUITint = 0.0f;",
               "fUISaturation": "g_Config.fUISaturation = 0.0f;",
@@ -138,9 +138,10 @@ jobs:
           }
 
           def game_block(fs, auto_fs, spline, cpu):
+              auto_str = "true" if auto_fs else "false"
               g_vars = {
                   "iFrameSkip": f"g_Config.iFrameSkip = {fs};",
-                  "bAutoFrameSkip": f"g_Config.bAutoFrameSkip = {'true' if auto_fs else 'false'};",
+                  "bAutoFrameSkip": f"g_Config.bAutoFrameSkip = {auto_str};",
                   "iSplineBezierQuality": f"g_Config.iSplineBezierQuality = {spline};",
                   "iLockedCPUSpeed": f"g_Config.iLockedCPUSpeed = {cpu};",
               }
@@ -170,9 +171,7 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
           print("Patch PSP Pro aplicado com sucesso em Core/Config.cpp!")
-          EOF
-          python3 apply_patch.py
-          rm -f apply_patch.py
+          '
 
       - name: Build APK 32-bit
         run: |
