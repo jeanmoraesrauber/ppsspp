@@ -17,10 +17,21 @@ jobs:
         run: |
           git fetch --tags --force https://github.com || true
 
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
       - name: Aplicar PSP Pro (Icone P&B + Interface P&B + Otimizacoes TVBox)
         run: |
           pip install -q Pillow
-          python3 -c '
+          cat << 'EOF' > apply_patch.py
           import sys, glob, re
           from PIL import Image, ImageEnhance
 
@@ -45,11 +56,27 @@ jobs:
           for xml_path in glob.glob("android/res/**/strings.xml", recursive=True):
               with open(xml_path, "r", encoding="utf-8") as f:
                   xml = f.read()
-              new_xml = re.sub(r"(<string name=\"app_name\"[^>]*>).*?(</string>)", r"\1PSP Pro\2", xml)
+              new_xml = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\1PSP Pro\2', xml)
               if new_xml != xml:
                   with open(xml_path, "w", encoding="utf-8") as f:
                       f.write(new_xml)
           print("Nome do app atualizado para PSP Pro!")
+
+          # Le Config.h para checar quais variaveis existem nesta versao do PPSSPP
+          with open("Core/Config.h", "r", encoding="utf-8") as f:
+              config_h = f.read()
+
+          def has_var(var_name):
+              return re.search(r'\b' + re.escape(var_name) + r'\b', config_h) is not None
+
+          def safe_lines(lines_dict):
+              out = []
+              for var_name, line in lines_dict.items():
+                  if has_var(var_name):
+                      out.append("    " + line)
+                  else:
+                      print(f"Aviso: Variavel {var_name} ignorada (nao existe nesta versao).")
+              return "\n".join(out) + "\n"
 
           with open("Core/Config.cpp", "r", encoding="utf-8") as f:
               code = f.read()
@@ -69,15 +96,16 @@ jobs:
               elif code[pos] == "}": count -= 1
               pos += 1
           ui_insert = pos - 1
-          ui_patch = """
-          // === VISUAL PSP PRO (PRETO E BRANCO + SEM ANIMACAO PESADA) ===
-          g_Config.sThemeName = "Dark";
-          g_Config.iBackgroundAnimation = 0;
-          g_Config.fUITint = 0.0f;
-          g_Config.fUISaturation = 0.0f;
-          g_Config.bShowRegionOnGameIcon = false;
-          g_Config.bShowIDOnGameIcon = true;
-          """
+
+          ui_vars = {
+              "sThemeName": 'g_Config.sThemeName = "Dark";',
+              "iBackgroundAnimation": "g_Config.iBackgroundAnimation = 0;",
+              "fUITint": "g_Config.fUITint = 0.0f;",
+              "fUISaturation": "g_Config.fUISaturation = 0.0f;",
+              "bShowRegionOnGameIcon": "g_Config.bShowRegionOnGameIcon = false;",
+              "bShowIDOnGameIcon": "g_Config.bShowIDOnGameIcon = true;",
+          }
+          ui_patch = "\n    // === VISUAL PSP PRO ===\n" + safe_lines(ui_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
 
           # 4. Otimizacoes TVBox + Tela Esticada + IA Leve (LoadGameConfig)
@@ -90,64 +118,61 @@ jobs:
           brace_start = code.find("{", idx)
           insert_pos = brace_start + 1
 
-          patch = """
-          // === CONFIGURACAO EXCLUSIVA PSP PRO TV BOX (CORTEX-A53 1GHz + MALI-450 720p) ===
-          g_Config.iGPUBackend = (int)GPUBackend::OPENGL;
-          g_Config.bHardwareTransform = true;
-          g_Config.bSoftwareSkinning = true;
-          g_Config.bVertexDecoderJit = true;
-          g_Config.iInternalResolution = 1;
-          g_Config.iAnisotropyLevel = 0;
-          g_Config.iTexScalingLevel = 1;
-          g_Config.bTexDeposterize = false;
-          g_Config.bFastMemory = true;
-          g_Config.bIgnoreBadMemAccess = true;
-          g_Config.bSkipBufferEffects = true;
-          g_Config.bFragmentTestCache = true;
-          g_Config.bTextureBackoffCache = true;
-          g_Config.bLowQualitySound = true;
-          g_Config.iScreenScaleMode = 2;
-
-          if (gameId.find("ULES01575") != std::string::npos || gameId.find("ULUS10559") != std::string::npos ||
-              gameId.find("ULES01566") != std::string::npos || gameId.find("ULUS10565") != std::string::npos ||
-              gameId.find("ULUS10036") != std::string::npos || gameId.find("ULES00196") != std::string::npos ||
-              gameId.find("ULUS10165") != std::string::npos) {
-              g_Config.iFrameSkip = 1;
-              g_Config.bAutoFrameSkip = true;
-              g_Config.iSplineBezierQuality = 0;
-              g_Config.iLockedCPUSpeed = 60;
-          } else if (gameId.find("UCUS98653") != std::string::npos || gameId.find("UCES00842") != std::string::npos ||
-                     gameId.find("UCUS98737") != std::string::npos || gameId.find("UCES01401") != std::string::npos ||
-                     gameId.find("ULUS10041") != std::string::npos || gameId.find("ULUS10160") != std::string::npos) {
-              g_Config.iFrameSkip = 2;
-              g_Config.bAutoFrameSkip = true;
-              g_Config.iSplineBezierQuality = 0;
-              g_Config.iLockedCPUSpeed = 50;
-          } else if (gameId.find("ULUS10081") != std::string::npos || gameId.find("ULUS10234") != std::string::npos ||
-                     gameId.find("ULUS10496") != std::string::npos || gameId.find("ULUS10154") != std::string::npos) {
-              g_Config.iFrameSkip = 0;
-              g_Config.bAutoFrameSkip = true;
-              g_Config.iSplineBezierQuality = 1;
-              g_Config.iLockedCPUSpeed = 0;
-          } else {
-              g_Config.iFrameSkip = 1;
-              g_Config.bAutoFrameSkip = true;
-              g_Config.iSplineBezierQuality = 0;
-              g_Config.iLockedCPUSpeed = 65;
+          base_vars = {
+              "iGPUBackend": "g_Config.iGPUBackend = (int)GPUBackend::OPENGL;",
+              "bHardwareTransform": "g_Config.bHardwareTransform = true;",
+              "bSoftwareSkinning": "g_Config.bSoftwareSkinning = true;",
+              "bVertexDecoderJit": "g_Config.bVertexDecoderJit = true;",
+              "iInternalResolution": "g_Config.iInternalResolution = 1;",
+              "iAnisotropyLevel": "g_Config.iAnisotropyLevel = 0;",
+              "iTexScalingLevel": "g_Config.iTexScalingLevel = 1;",
+              "bTexDeposterize": "g_Config.bTexDeposterize = false;",
+              "bFastMemory": "g_Config.bFastMemory = true;",
+              "bIgnoreBadMemAccess": "g_Config.bIgnoreBadMemAccess = true;",
+              "bSkipBufferEffects": "g_Config.bSkipBufferEffects = true;",
+              "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
+              "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
+              "bLowQualitySound": "g_Config.bLowQualitySound = true;",
+              "bDisplayStretch": "g_Config.bDisplayStretch = true;",
+              "iSmallDisplayZoomType": "g_Config.iSmallDisplayZoomType = 1;",
           }
+
+          def game_block(fs, auto_fs, spline, cpu):
+              g_vars = {
+                  "iFrameSkip": f"g_Config.iFrameSkip = {fs};",
+                  "bAutoFrameSkip": f"g_Config.bAutoFrameSkip = {'true' if auto_fs else 'false'};",
+                  "iSplineBezierQuality": f"g_Config.iSplineBezierQuality = {spline};",
+                  "iLockedCPUSpeed": f"g_Config.iLockedCPUSpeed = {cpu};",
+              }
+              return safe_lines(g_vars)
+
+          patch = "\n    // === CONFIGURACAO EXCLUSIVA PSP PRO TV BOX ===\n"
+          patch += safe_lines(base_vars)
+          patch += """
+              if (gameId.find("ULES01575") != std::string::npos || gameId.find("ULUS10559") != std::string::npos ||
+                  gameId.find("ULES01566") != std::string::npos || gameId.find("ULUS10565") != std::string::npos ||
+                  gameId.find("ULUS10036") != std::string::npos || gameId.find("ULES00196") != std::string::npos ||
+                  gameId.find("ULUS10165") != std::string::npos) {
+          """ + game_block(1, True, 0, 60) + """
+              } else if (gameId.find("UCUS98653") != std::string::npos || gameId.find("UCES00842") != std::string::npos ||
+                         gameId.find("UCUS98737") != std::string::npos || gameId.find("UCES01401") != std::string::npos ||
+                         gameId.find("ULUS10041") != std::string::npos || gameId.find("ULUS10160") != std::string::npos) {
+          """ + game_block(2, True, 0, 50) + """
+              } else if (gameId.find("ULUS10081") != std::string::npos || gameId.find("ULUS10234") != std::string::npos ||
+                         gameId.find("ULUS10496") != std::string::npos || gameId.find("ULUS10154") != std::string::npos) {
+          """ + game_block(0, True, 1, 0) + """
+              } else {
+          """ + game_block(1, True, 0, 65) + """
+              }
           """
+
           code = code[:insert_pos] + patch + code[insert_pos:]
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
           print("Patch PSP Pro aplicado com sucesso em Core/Config.cpp!")
-          '
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache: 'gradle'
+          EOF
+          python3 apply_patch.py
+          rm -f apply_patch.py
 
       - name: Build APK 32-bit
         run: |
