@@ -1,6 +1,15 @@
 # vim:noexpandtab:
 cmake_minimum_required(VERSION 3.16)
 project(PPSSPP)
+# === OTIMIZACAO EXCLUSIVA CORTEX-A53 32-BIT + MALI-450 ===
+if(ANDROID)
+    set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -O3 -mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=softfp -fomit-frame-pointer -ffast-math")
+    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=softfp -fomit-frame-pointer -ffast-math")
+    set(USE_VULKAN OFF CACHE BOOL "" FORCE)
+    set(USE_DISCORD OFF CACHE BOOL "" FORCE)
+    set(USE_MINIUPNPC OFF CACHE BOOL "" FORCE)
+endif()
+
 enable_testing()
 
 #This is supposed to work but doesn't!
