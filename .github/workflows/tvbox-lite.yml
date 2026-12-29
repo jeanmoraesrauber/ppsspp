@@ -1,4 +1,4 @@
-name: Build PPSSPP TVBox Lite
+name: Build PSP Pro TVBox Lite
 
 on:
   workflow_dispatch:
@@ -16,29 +16,85 @@ jobs:
       - name: Fetch upstream tags
         run: |
           if [ "$(git tag -l 'v[0-9]*' | wc -l | tr -d ' ')" = "0" ]; then
-            git remote add upstream https://github.com/hrydgard/ppsspp.git || true
+            git remote add upstream https://github.com || true
             git fetch --deepen=15000 --no-recurse-submodules --tags --force upstream || true
           fi
 
-      - name: Aplicar Otimizacoes TVBox (Cortex-A53 32-bit + Mali-450 + IA Leve)
+      - name: Aplicar PSP Pro (Icone P&B + Interface P&B + Otimizacoes TVBox)
         run: |
+          pip install -q Pillow
           python3 -c '
-          with open("Core/Config.cpp", "r") as f:
+          import sys, glob, re
+          from PIL import Image, ImageEnhance
+
+          # 1. Converte o icone do APK para Preto e Branco de alto contraste
+          icon_count = 0
+          for img_path in glob.glob("android/res/**/*.png", recursive=True):
+              low = img_path.lower()
+              if "ic_launcher" in low or "icon" in low or "banner" in low:
+                  try:
+                      im = Image.open(img_path).convert("RGBA")
+                      r, g, b, a = im.split()
+                      gray = Image.merge("RGB", (r, g, b)).convert("L")
+                      gray = ImageEnhance.Contrast(gray).enhance(1.3)
+                      bw = Image.merge("RGBA", (gray, gray, gray, a))
+                      bw.save(img_path)
+                      icon_count += 1
+                  except Exception:
+                      pass
+          print(f"Icones convertidos para Preto & Branco: {icon_count} arquivos!")
+
+          # 2. Renomeia o aplicativo para "PSP Pro"
+          for xml_path in glob.glob("android/res/**/strings.xml", recursive=True):
+              with open(xml_path, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              new_xml = re.sub(r"(<string name=\"app_name\"[^>]*>).*?(</string>)", r"\1PSP Pro\2", xml)
+              if new_xml != xml:
+                  with open(xml_path, "w", encoding="utf-8") as f:
+                      f.write(new_xml)
+          print("Nome do app atualizado para PSP Pro!")
+
+          with open("Core/Config.cpp", "r", encoding="utf-8") as f:
               code = f.read()
 
-          target = "void Config::LoadGamesettings("
+          # 3. Interface Preto e Branco + Sem animacao pesada (Config::Load)
+          load_target = "void Config::Load("
+          load_idx = code.find(load_target)
+          if load_idx == -1:
+              print("ERRO FATAL: Funcao Config::Load nao encontrada!")
+              sys.exit(1)
+
+          brace_start = code.find("{", load_idx)
+          count = 1
+          pos = brace_start + 1
+          while count > 0 and pos < len(code):
+              if code[pos] == "{": count += 1
+              elif code[pos] == "}": count -= 1
+              pos += 1
+          ui_insert = pos - 1
+          ui_patch = """
+          // === VISUAL PSP PRO (PRETO E BRANCO + SEM ANIMACAO PESADA) ===
+          g_Config.sThemeName = "Dark";
+          g_Config.iBackgroundAnimation = 0;
+          g_Config.fUITint = 0.0f;
+          g_Config.fUISaturation = 0.0f;
+          g_Config.bShowRegionOnGameIcon = false;
+          g_Config.bShowIDOnGameIcon = true;
+          """
+          code = code[:ui_insert] + ui_patch + code[ui_insert:]
+
+          # 4. Otimizacoes TVBox + Tela Esticada + IA Leve (LoadGameConfig)
+          target = "bool Config::LoadGameConfig(const std::string &gameId)"
           idx = code.find(target)
-          if idx != -1:
-              brace_start = code.find("{", idx)
-              count = 1
-              pos = brace_start + 1
-              while count > 0 and pos < len(code):
-                  if code[pos] == "{": count += 1
-                  elif code[pos] == "}": count -= 1
-                  pos += 1
-              insert_pos = pos - 1
-              patch = """
-          // === CONFIGURACAO EXCLUSIVA TV BOX (CORTEX-A53 1GHz + MALI-450 720p) ===
+          if idx == -1:
+              print("ERRO FATAL: Funcao LoadGameConfig nao encontrada!")
+              sys.exit(1)
+
+          brace_start = code.find("{", idx)
+          insert_pos = brace_start + 1
+
+          patch = """
+          // === CONFIGURACAO EXCLUSIVA PSP PRO TV BOX (CORTEX-A53 1GHz + MALI-450 720p) ===
           g_Config.iGPUBackend = (int)GPUBackend::OPENGL;
           g_Config.bHardwareTransform = true;
           g_Config.bSoftwareSkinning = true;
@@ -49,28 +105,29 @@ jobs:
           g_Config.bTexDeposterize = false;
           g_Config.bFastMemory = true;
           g_Config.bIgnoreBadMemAccess = true;
-          g_Config.bDisableSlowFramebufEffects = true;
+          g_Config.bSkipBufferEffects = true;
           g_Config.bFragmentTestCache = true;
           g_Config.bTextureBackoffCache = true;
           g_Config.bLowQualitySound = true;
+          g_Config.iScreenScaleMode = 2;
 
-          if (gameID.find("ULES01575") != std::string::npos || gameID.find("ULUS10559") != std::string::npos ||
-              gameID.find("ULES01566") != std::string::npos || gameID.find("ULUS10565") != std::string::npos ||
-              gameID.find("ULUS10036") != std::string::npos || gameID.find("ULES00196") != std::string::npos ||
-              gameID.find("ULUS10165") != std::string::npos) {
+          if (gameId.find("ULES01575") != std::string::npos || gameId.find("ULUS10559") != std::string::npos ||
+              gameId.find("ULES01566") != std::string::npos || gameId.find("ULUS10565") != std::string::npos ||
+              gameId.find("ULUS10036") != std::string::npos || gameId.find("ULES00196") != std::string::npos ||
+              gameId.find("ULUS10165") != std::string::npos) {
               g_Config.iFrameSkip = 1;
               g_Config.bAutoFrameSkip = true;
               g_Config.iSplineBezierQuality = 0;
               g_Config.iLockedCPUSpeed = 60;
-          } else if (gameID.find("UCUS98653") != std::string::npos || gameID.find("UCES00842") != std::string::npos ||
-                     gameID.find("UCUS98737") != std::string::npos || gameID.find("UCES01401") != std::string::npos ||
-                     gameID.find("ULUS10041") != std::string::npos || gameID.find("ULUS10160") != std::string::npos) {
+          } else if (gameId.find("UCUS98653") != std::string::npos || gameId.find("UCES00842") != std::string::npos ||
+                     gameId.find("UCUS98737") != std::string::npos || gameId.find("UCES01401") != std::string::npos ||
+                     gameId.find("ULUS10041") != std::string::npos || gameId.find("ULUS10160") != std::string::npos) {
               g_Config.iFrameSkip = 2;
               g_Config.bAutoFrameSkip = true;
               g_Config.iSplineBezierQuality = 0;
               g_Config.iLockedCPUSpeed = 50;
-          } else if (gameID.find("ULUS10081") != std::string::npos || gameID.find("ULUS10234") != std::string::npos ||
-                     gameID.find("ULUS10496") != std::string::npos || gameID.find("ULUS10154") != std::string::npos) {
+          } else if (gameId.find("ULUS10081") != std::string::npos || gameId.find("ULUS10234") != std::string::npos ||
+                     gameId.find("ULUS10496") != std::string::npos || gameId.find("ULUS10154") != std::string::npos) {
               g_Config.iFrameSkip = 0;
               g_Config.bAutoFrameSkip = true;
               g_Config.iSplineBezierQuality = 1;
@@ -82,12 +139,10 @@ jobs:
               g_Config.iLockedCPUSpeed = 65;
           }
           """
-              code = code[:insert_pos] + patch + code[insert_pos:]
-              with open("Core/Config.cpp", "w") as f:
-                  f.write(code)
-              print("Patch aplicado com sucesso em Core/Config.cpp!")
-          else:
-              print("AVISO: Funcao LoadGamesettings nao encontrada!")
+          code = code[:insert_pos] + patch + code[insert_pos:]
+          with open("Core/Config.cpp", "w", encoding="utf-8") as f:
+              f.write(code)
+          print("Patch PSP Pro aplicado com sucesso em Core/Config.cpp!")
           '
 
       - name: Set up JDK 17
@@ -105,5 +160,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PPSSPP-TVBox-Lite-32bit
+          name: PSP-Pro-TVBox-Lite-32bit
           path: "**/*.apk"
