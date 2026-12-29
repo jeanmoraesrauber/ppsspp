@@ -17,7 +17,7 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git fetch --tags --force --no-recurse-submodules https://github.com/hrydgard/ppsspp.git || true
+          git fetch --tags --force --no-recurse-submodules https://github.com || true
           if [ -z "$(git tag)" ]; then
             git tag -f -a v1.18.1 -m "v1.18.1"
           fi
@@ -67,12 +67,12 @@ jobs:
                       f.write(new_xml)
           print("Nome do app atualizado para PSP Pro!")
 
-          # Le Config.h para checar quais variaveis existem nesta versao do PPSSPP
+          # Le Config.h removendo comentarios para checar variaveis reais
           with open("Core/Config.h", "r", encoding="utf-8") as f:
-              config_h = f.read()
+              config_h = re.sub(r"//.*", "", f.read())
 
           def has_var(var_name):
-              return re.search(r"\b" + re.escape(var_name) + r"\b", config_h) is not None
+              return re.search(r"\b(?:bool|int|float|std::string)\s+" + re.escape(var_name) + r"\b", config_h) is not None
 
           def safe_lines(lines_dict):
               out = []
@@ -126,7 +126,6 @@ jobs:
           base_vars = {
               "iGPUBackend": "g_Config.iGPUBackend = (int)GPUBackend::OPENGL;",
               "bHardwareTransform": "g_Config.bHardwareTransform = true;",
-              "bSoftwareSkinning": "g_Config.bSoftwareSkinning = true;",
               "bVertexDecoderJit": "g_Config.bVertexDecoderJit = true;",
               "iInternalResolution": "g_Config.iInternalResolution = 1;",
               "iAnisotropyLevel": "g_Config.iAnisotropyLevel = 0;",
@@ -138,7 +137,6 @@ jobs:
               "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
               "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
               "bLowQualitySound": "g_Config.bLowQualitySound = true;",
-              "bDisplayStretch": "g_Config.bDisplayStretch = true;",
               "iSmallDisplayZoomType": "g_Config.iSmallDisplayZoomType = 1;",
           }
 
