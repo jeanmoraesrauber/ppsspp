@@ -10,7 +10,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           submodules: recursive
+
+      - name: Fetch upstream tags
+        run: |
+          if [ "$(git tag -l 'v[0-9]*' | wc -l | tr -d ' ')" = "0" ]; then
+            git remote add upstream https://github.com/hrydgard/ppsspp.git || true
+            git fetch --deepen=15000 --no-recurse-submodules --tags --force upstream || true
+          fi
 
       - name: Aplicar Otimizacoes TVBox (Cortex-A53 32-bit + Mali-450 + IA Leve)
         run: |
@@ -87,18 +95,15 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: 'gradle'
 
       - name: Build APK 32-bit
-        working-directory: android
         run: |
-          mkdir -p $ANDROID_HOME/licenses
-          echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > $ANDROID_HOME/licenses/android-sdk-license
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > $ANDROID_HOME/licenses/android-sdk-preview-license
           chmod +x ./gradlew
-          ./gradlew assembleNormalOptimizedDebug -PabiFilters=armeabi-v7a
+          ./gradlew assembleNormalOptimized -PabiFilters=armeabi-v7a --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PPSSPP-TVBox-Lite-32bit
-          path: android/build/outputs/apk/normalOptimized/debug/*.apk
+          path: "**/*.apk"
