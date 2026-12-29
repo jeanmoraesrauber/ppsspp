@@ -30,53 +30,56 @@ jobs:
                   pos += 1
               insert_pos = pos - 1
               patch = """
-          	// === CONFIGURACAO EXCLUSIVA TV BOX (CORTEX-A53 1GHz + MALI-450 720p) ===
-          	g_Config.iGPUBackend = (int)GPUBackend::OPENGL;
-          	g_Config.bHardwareTransform = true;
-          	g_Config.bSoftwareSkinning = true;
-          	g_Config.bVertexDecoderJit = true;
-          	g_Config.iInternalResolution = 1;
-          	g_Config.iAnisotropyLevel = 0;
-          	g_Config.iTexScalingLevel = 1;
-          	g_Config.bTexDeposterize = false;
-          	g_Config.bFastMemory = true;
-          	g_Config.bIgnoreBadMemAccess = true;
-          	g_Config.bDisableSlowFramebufEffects = true;
-          	g_Config.bFragmentTestCache = true;
-          	g_Config.bTextureBackoffCache = true;
-          	g_Config.bLowQualitySound = true;
+          // === CONFIGURACAO EXCLUSIVA TV BOX (CORTEX-A53 1GHz + MALI-450 720p) ===
+          g_Config.iGPUBackend = (int)GPUBackend::OPENGL;
+          g_Config.bHardwareTransform = true;
+          g_Config.bSoftwareSkinning = true;
+          g_Config.bVertexDecoderJit = true;
+          g_Config.iInternalResolution = 1;
+          g_Config.iAnisotropyLevel = 0;
+          g_Config.iTexScalingLevel = 1;
+          g_Config.bTexDeposterize = false;
+          g_Config.bFastMemory = true;
+          g_Config.bIgnoreBadMemAccess = true;
+          g_Config.bDisableSlowFramebufEffects = true;
+          g_Config.bFragmentTestCache = true;
+          g_Config.bTextureBackoffCache = true;
+          g_Config.bLowQualitySound = true;
 
-          	if (gameID.find("ULES01575") != std::string::npos || gameID.find("ULUS10559") != std::string::npos ||
-          		gameID.find("ULES01596") != std::string::npos || gameID.find("ULUS10565") != std::string::npos ||
-          		gameID.find("ULUS10036") != std::string::npos || gameID.find("ULES00196") != std::string::npos ||
-          		gameID.find("ULUS10105") != std::string::npos) {
-          		g_Config.iFrameSkip = 1;
-          		g_Config.bAutoFrameSkip = true;
-          		g_Config.iSplineBezierQuality = 0;
-          		g_Config.iLockedCPUSpeed = 60;
-          	} else if (gameID.find("UCUS98653") != std::string::npos || gameID.find("UCES00842") != std::string::npos ||
-          			   gameID.find("UCUS98737") != std::string::npos || gameID.find("UCES01401") != std::string::npos ||
-          			   gameID.find("ULUS10041") != std::string::npos || gameID.find("ULUS10160") != std::string::npos) {
-          		g_Config.iFrameSkip = 2;
-          		g_Config.bAutoFrameSkip = true;
-          		g_Config.iSplineBezierQuality = 0;
-          		g_Config.iLockedCPUSpeed = 50;
-          	} else if (gameID.find("ULUS10081") != std::string::npos || gameID.find("ULUS10234") != std::string::npos ||
-          			   gameID.find("ULUS10496") != std::string::npos || gameID.find("ULUS10154") != std::string::npos) {
-          		g_Config.iFrameSkip = 0;
-          		g_Config.bAutoFrameSkip = true;
-          		g_Config.iSplineBezierQuality = 1;
-          		g_Config.iLockedCPUSpeed = 0;
-          	} else {
-          		g_Config.iFrameSkip = 1;
-          		g_Config.bAutoFrameSkip = true;
-          		g_Config.iSplineBezierQuality = 0;
-          		g_Config.iLockedCPUSpeed = 65;
-          	}
+          if (gameID.find("ULES01575") != std::string::npos || gameID.find("ULUS10559") != std::string::npos ||
+              gameID.find("ULES01566") != std::string::npos || gameID.find("ULUS10565") != std::string::npos ||
+              gameID.find("ULUS10036") != std::string::npos || gameID.find("ULES00196") != std::string::npos ||
+              gameID.find("ULUS10165") != std::string::npos) {
+              g_Config.iFrameSkip = 1;
+              g_Config.bAutoFrameSkip = true;
+              g_Config.iSplineBezierQuality = 0;
+              g_Config.iLockedCPUSpeed = 60;
+          } else if (gameID.find("UCUS98653") != std::string::npos || gameID.find("UCES00842") != std::string::npos ||
+                     gameID.find("UCUS98737") != std::string::npos || gameID.find("UCES01401") != std::string::npos ||
+                     gameID.find("ULUS10041") != std::string::npos || gameID.find("ULUS10160") != std::string::npos) {
+              g_Config.iFrameSkip = 2;
+              g_Config.bAutoFrameSkip = true;
+              g_Config.iSplineBezierQuality = 0;
+              g_Config.iLockedCPUSpeed = 50;
+          } else if (gameID.find("ULUS10081") != std::string::npos || gameID.find("ULUS10234") != std::string::npos ||
+                     gameID.find("ULUS10496") != std::string::npos || gameID.find("ULUS10154") != std::string::npos) {
+              g_Config.iFrameSkip = 0;
+              g_Config.bAutoFrameSkip = true;
+              g_Config.iSplineBezierQuality = 1;
+              g_Config.iLockedCPUSpeed = 0;
+          } else {
+              g_Config.iFrameSkip = 1;
+              g_Config.bAutoFrameSkip = true;
+              g_Config.iSplineBezierQuality = 0;
+              g_Config.iLockedCPUSpeed = 65;
+          }
           """
               code = code[:insert_pos] + patch + code[insert_pos:]
               with open("Core/Config.cpp", "w") as f:
                   f.write(code)
+              print("Patch aplicado com sucesso em Core/Config.cpp!")
+          else:
+              print("AVISO: Funcao LoadGamesettings nao encontrada!")
           '
 
       - name: Set up JDK 17
@@ -91,10 +94,11 @@ jobs:
           mkdir -p $ANDROID_HOME/licenses
           echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > $ANDROID_HOME/licenses/android-sdk-license
           echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > $ANDROID_HOME/licenses/android-sdk-preview-license
-          ./gradlew assembleNormalOptimizedRelease -PabiFilters=armeabi-v7a
+          chmod +x ./gradlew
+          ./gradlew assembleNormalOptimizedDebug -PabiFilters=armeabi-v7a
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PPSSPP-TVBox-Lite-32bit
-          path: android/build/outputs/apk/normalOptimized/release/*.apk
+          path: android/build/outputs/apk/normalOptimized/debug/*.apk
