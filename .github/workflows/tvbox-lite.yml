@@ -15,10 +15,7 @@ jobs:
 
       - name: Fetch upstream tags
         run: |
-          if [ "$(git tag -l 'v[0-9]*' | wc -l | tr -d ' ')" = "0" ]; then
-            git remote add upstream https://github.com || true
-            git fetch --deepen=15000 --no-recurse-submodules --tags --force upstream || true
-          fi
+          git fetch --tags --force https://github.com || true
 
       - name: Aplicar PSP Pro (Icone P&B + Interface P&B + Otimizacoes TVBox)
         run: |
