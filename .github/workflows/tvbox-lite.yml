@@ -56,7 +56,6 @@ jobs:
           # 1. Aplica o novo icone (icon.png) cortando eventuais bordas brancas e gera o Banner (320x180)
           if os.path.exists("icon.png"):
               src_icon = Image.open("icon.png").convert("RGBA")
-              # Remove bordas brancas externas automaticamente
               bg = Image.new("RGBA", src_icon.size, (255, 255, 255, 255))
               diff = ImageChops.difference(src_icon.convert("RGB"), bg.convert("RGB"))
               diff = ImageChops.add(diff, diff, 2.0, -30)
@@ -227,32 +226,40 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos Seguros na Interface (somente chamadas UI Add/AddTab, sem quebrar declaracoes de arrays)
-          def comment_ui_calls(filepath, patterns):
+          # 4. Cortes Cirurgicos Seguros na Interface (somente chamadas UI, sem quebrar variaveis locais)
+          def comment_ui_calls(filepath, patterns, var_prefixes=None):
               if not os.path.exists(filepath):
                   return
+              if var_prefixes is None:
+                  var_prefixes = []
               with open(filepath, "r", encoding="utf-8") as f:
                   lines = f.readlines()
               new_lines = []
               in_comment_block = False
               paren_depth = 0
+              brace_depth = 0
 
               for line in lines:
                   stripped = line.strip()
                   if in_comment_block:
                       new_lines.append("// [LITE V2] " + line)
                       paren_depth += line.count("(") - line.count(")")
-                      if paren_depth <= 0 and ";" in line:
+                      brace_depth += line.count("{") - line.count("}")
+                      if paren_depth <= 0 and brace_depth <= 0 and ";" in line:
                           in_comment_block = False
                           paren_depth = 0
+                          brace_depth = 0
                       continue
 
-                  # So comenta linhas que realmente adicionam elementos de UI (->Add, AddTab, AddChoice)
                   is_ui_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
-                  if is_ui_add and not stripped.startswith("//") and any(p in line for p in patterns):
+                  matches_pattern = is_ui_add and any(p in line for p in patterns)
+                  matches_var = any(stripped.startswith(vp) for vp in var_prefixes)
+
+                  if not stripped.startswith("//") and (matches_pattern or matches_var):
                       new_lines.append("// [LITE V2] " + line)
                       paren_depth = line.count("(") - line.count(")")
-                      if paren_depth > 0 or ";" not in line:
+                      brace_depth = line.count("{") - line.count("}")
+                      if paren_depth > 0 or brace_depth > 0 or ";" not in line:
                           in_comment_block = True
                   else:
                       new_lines.append(line)
@@ -261,7 +268,7 @@ jobs:
                   f.writelines(new_lines)
               print(f"Interface otimizada com seguranca: {filepath}")
 
-          # Tela Inicial e Aba Jogos (nao toca na declaracao de arrays como defaultTabs[])
+          # Tela Inicial e Aba Jogos (inclui linhas gold->... que usavam a variavel gold)
           comment_ui_calls("UI/MainScreen.cpp", [
               '"Load..."',
               '"About PPSSPP"',
@@ -276,7 +283,7 @@ jobs:
               "I_GRID",
               "I_LIST",
               "I_GEAR",
-          ])
+          ], var_prefixes=["gold->"])
 
           # Configuracoes (Remove abas Geral, Rede, Ferramentas e opcoes inuteis de Sistema)
           comment_ui_calls("UI/GameSettingsScreen.cpp", [
