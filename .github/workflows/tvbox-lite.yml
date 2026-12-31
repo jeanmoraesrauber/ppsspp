@@ -1,4 +1,4 @@
-name: Build PSP Pro TVBox Lite
+name: Build PSP PRO LITE V2
 
 on:
   workflow_dispatch:
@@ -33,41 +33,67 @@ jobs:
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: Aplicar PSP Pro (Icone P&B + Interface P&B + Otimizacoes TVBox)
+      - name: Limpar Assets Extras (Idiomas, Shaders Pesados e Fontes Grandes)
+        run: |
+          if [ -d "assets/lang" ]; then
+            find assets/lang -type f ! -name "pt_BR.ini" ! -name "en_US.ini" -delete
+          fi
+          if [ -d "assets/shaders" ]; then
+            rm -rf assets/shaders/*
+          fi
+          if [ -d "assets/flash0/font" ]; then
+            find assets/flash0/font -type f \( -name "jpn0.pgf" -o -name "kr0.pgf" -o -name "gb3s1518.bwfon" \) -delete
+          fi
+          echo "Assets extras removidos com sucesso!"
+
+      - name: Aplicar PSP PRO LITE V2 (Icone, Nome, Cortes de UI e Otimizacoes Extremas)
         run: |
           pip install -q Pillow
-          python3 -c '
-          import sys, glob, re
-          from PIL import Image, ImageEnhance
+          cat << 'EOF' > patch_v2.py
+          import os, sys, glob, re
+          from PIL import Image
 
-          # 1. Converte o icone do APK para Preto e Branco de alto contraste
-          icon_count = 0
-          for img_path in glob.glob("android/res/**/*.png", recursive=True):
-              low = img_path.lower()
-              if "ic_launcher" in low or "icon" in low or "banner" in low:
-                  try:
-                      im = Image.open(img_path).convert("RGBA")
-                      r, g, b, a = im.split()
-                      gray = Image.merge("RGB", (r, g, b)).convert("L")
-                      gray = ImageEnhance.Contrast(gray).enhance(1.3)
-                      bw = Image.merge("RGBA", (gray, gray, gray, a))
-                      bw.save(img_path)
-                      icon_count += 1
-                  except Exception:
-                      pass
-          print(f"Icones convertidos para Preto & Branco: {icon_count} arquivos!")
+          # 1. Aplica o novo icone (icon.png) e gera o Banner retangular (320x180) para Android TV
+          if os.path.exists("icon.png"):
+              src_icon = Image.open("icon.png").convert("RGBA")
+              for img_path in glob.glob("android/res/**/*.png", recursive=True):
+                  low = img_path.lower()
+                  if "ic_launcher" in low or "icon" in low:
+                      try:
+                          target = Image.open(img_path)
+                          w, h = target.size
+                          resized = src_icon.resize((w, h), Image.Resampling.LANCZOS)
+                          resized.save(img_path)
+                      except Exception:
+                          pass
+                  elif "banner" in low:
+                      try:
+                          target = Image.open(img_path)
+                          bw, bh = target.size
+                          banner_bg = Image.new("RGBA", (bw, bh), (10, 10, 10, 255))
+                          icon_h = int(bh * 0.88)
+                          icon_resized = src_icon.resize((icon_h, icon_h), Image.Resampling.LANCZOS)
+                          pos_x = (bw - icon_h) // 2
+                          pos_y = (bh - icon_h) // 2
+                          banner_bg.paste(icon_resized, (pos_x, pos_y), icon_resized)
+                          banner_bg.save(img_path)
+                      except Exception:
+                          pass
+              print("Novo icon.png e Banner TV Box aplicados com sucesso!")
+          else:
+              print("Aviso: icon.png nao encontrado na raiz.")
 
-          # 2. Renomeia o aplicativo para "PSP Pro"
+          # 2. Renomeia o aplicativo para "PSP PRO LITE V2"
           for xml_path in glob.glob("android/res/**/strings.xml", recursive=True):
               with open(xml_path, "r", encoding="utf-8") as f:
                   xml = f.read()
-              new_xml = re.sub(r"(<string name=\"app_name\"[^>]*>).*?(</string>)", r"\1PSP Pro\2", xml)
+              new_xml = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\1PSP PRO LITE V2\2', xml)
               if new_xml != xml:
                   with open(xml_path, "w", encoding="utf-8") as f:
                       f.write(new_xml)
-          print("Nome do app atualizado para PSP Pro!")
+          print("Nome do app atualizado para PSP PRO LITE V2!")
 
-          # Le Config.h removendo comentarios para checar variaveis reais
+          # Le Config.h para validar variaveis reais
           with open("Core/Config.h", "r", encoding="utf-8") as f:
               config_h = re.sub(r"//.*", "", f.read())
 
@@ -79,14 +105,12 @@ jobs:
               for var_name, line in lines_dict.items():
                   if has_var(var_name):
                       out.append("    " + line)
-                  else:
-                      print(f"Aviso: Variavel {var_name} ignorada (nao existe nesta versao).")
               return "\n".join(out) + "\n"
 
+          # 3. Otimizacoes de Nucleo, Desativacao de Rede/RA/Touch/Rewind e Perfil TVBox (Core/Config.cpp)
           with open("Core/Config.cpp", "r", encoding="utf-8") as f:
               code = f.read()
 
-          # 3. Interface Preto e Branco + Sem animacao pesada (Config::Load)
           load_target = "void Config::Load("
           load_idx = code.find(load_target)
           if load_idx == -1:
@@ -97,23 +121,41 @@ jobs:
           count = 1
           pos = brace_start + 1
           while count > 0 and pos < len(code):
-              if code[pos] == "{": count += 1
-              elif code[pos] == "}": count -= 1
+              if code[pos] == "{":
+                  count += 1
+              elif code[pos] == "}":
+                  count -= 1
               pos += 1
           ui_insert = pos - 1
 
-          ui_vars = {
-              "sThemeName": "g_Config.sThemeName = \"Dark\";",
+          core_vars = {
+              "sThemeName": 'g_Config.sThemeName = "Dark";',
               "iBackgroundAnimation": "g_Config.iBackgroundAnimation = 0;",
               "fUITint": "g_Config.fUITint = 0.0f;",
               "fUISaturation": "g_Config.fUISaturation = 0.0f;",
               "bShowRegionOnGameIcon": "g_Config.bShowRegionOnGameIcon = false;",
               "bShowIDOnGameIcon": "g_Config.bShowIDOnGameIcon = true;",
+              "sLanguageIni": 'g_Config.sLanguageIni = "pt_BR";',
+              "bEnableNetwork": "g_Config.bEnableNetwork = false;",
+              "bEnableAdhocServer": "g_Config.bEnableAdhocServer = false;",
+              "bEnableUPnP": "g_Config.bEnableUPnP = false;",
+              "bAchievementsEnable": "g_Config.bAchievementsEnable = false;",
+              "bCheckForNewVersion": "g_Config.bCheckForNewVersion = false;",
+              "bSendAnonymousSystemInfo": "g_Config.bSendAnonymousSystemInfo = false;",
+              "iRewindSnapshotInterval": "g_Config.iRewindSnapshotInterval = 0;",
+              "bShowTouchControls": "g_Config.bShowTouchControls = false;",
+              "bEnablePlugins": "g_Config.bEnablePlugins = false;",
+              "bAutoSaveLoad": "g_Config.bAutoSaveLoad = false;",
+              "bConfirmOnLoad": "g_Config.bConfirmOnLoad = false;",
+              "bGridView1": "g_Config.bGridView1 = false;",
+              "bGridView2": "g_Config.bGridView2 = false;",
+              "iScreenRotation": "g_Config.iScreenRotation = 1;",
+              "bImmersiveMode": "g_Config.bImmersiveMode = true;",
           }
-          ui_patch = "\n    // === VISUAL PSP PRO ===\n" + safe_lines(ui_vars)
+          ui_patch = "\n    // === NUCLEO ENXUTO PSP PRO LITE V2 ===\n" + safe_lines(core_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
 
-          # 4. Otimizacoes TVBox + Tela Esticada + IA Leve (LoadGameConfig)
+          # Perfil de Desempenho Maximo por Jogo (LoadGameConfig)
           target = "bool Config::LoadGameConfig(const std::string &gameId)"
           idx = code.find(target)
           if idx == -1:
@@ -136,8 +178,10 @@ jobs:
               "bSkipBufferEffects": "g_Config.bSkipBufferEffects = true;",
               "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
               "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
+              "bRetainChangedTextures": "g_Config.bRetainChangedTextures = true;",
               "bLowQualitySound": "g_Config.bLowQualitySound = true;",
               "iSmallDisplayZoomType": "g_Config.iSmallDisplayZoomType = 1;",
+              "bShowTouchControls": "g_Config.bShowTouchControls = false;",
           }
 
           def game_block(fs, auto_fs, spline, cpu):
@@ -150,33 +194,104 @@ jobs:
               }
               return safe_lines(g_vars)
 
-          patch = "\n    // === CONFIGURACAO EXCLUSIVA PSP PRO TV BOX ===\n"
+          patch = "\n    // === OTIMIZACAO EXTREMA TV BOX V2 ===\n"
           patch += safe_lines(base_vars)
           patch += (
-              "    if (gameId.find(\"ULES01575\") != std::string::npos || gameId.find(\"ULUS10559\") != std::string::npos ||\n"
-              "        gameId.find(\"ULES01566\") != std::string::npos || gameId.find(\"ULUS10565\") != std::string::npos ||\n"
-              "        gameId.find(\"ULUS10036\") != std::string::npos || gameId.find(\"ULES00196\") != std::string::npos ||\n"
-              "        gameId.find(\"ULUS10165\") != std::string::npos) {\n"
+              '    if (gameId.find("ULES01575") != std::string::npos || gameId.find("ULUS10559") != std::string::npos ||\n'
+              '        gameId.find("ULES01566") != std::string::npos || gameId.find("ULUS10565") != std::string::npos ||\n'
+              '        gameId.find("ULUS10036") != std::string::npos || gameId.find("ULES00196") != std::string::npos ||\n'
+              '        gameId.find("ULUS10165") != std::string::npos) {\n'
               + game_block(1, True, 0, 60) +
-              "    } else if (gameId.find(\"UCUS98653\") != std::string::npos || gameId.find(\"UCES00842\") != std::string::npos ||\n"
-              "               gameId.find(\"UCUS98737\") != std::string::npos || gameId.find(\"UCES01401\") != std::string::npos ||\n"
-              "               gameId.find(\"ULUS10041\") != std::string::npos || gameId.find(\"ULUS10160\") != std::string::npos) {\n"
+              '    } else if (gameId.find("UCUS98653") != std::string::npos || gameId.find("UCES00842") != std::string::npos ||\n'
+              '               gameId.find("UCUS98737") != std::string::npos || gameId.find("UCES01401") != std::string::npos ||\n'
+              '               gameId.find("ULUS10041") != std::string::npos || gameId.find("ULUS10160") != std::string::npos) {\n'
               + game_block(2, True, 0, 50) +
-              "    } else if (gameId.find(\"ULUS10081\") != std::string::npos || gameId.find(\"ULUS10234\") != std::string::npos ||\n"
-              "               gameId.find(\"ULUS10496\") != std::string::npos || gameId.find(\"ULUS10154\") != std::string::npos) {\n"
+              '    } else if (gameId.find("ULUS10081") != std::string::npos || gameId.find("ULUS10234") != std::string::npos ||\n'
+              '               gameId.find("ULUS10496") != std::string::npos || gameId.find("ULUS10154") != std::string::npos) {\n'
               + game_block(0, True, 1, 0) +
-              "    } else {\n"
+              '    } else {\n'
               + game_block(1, True, 0, 65) +
-              "    }\n"
+              '    }\n'
           )
 
           code = code[:insert_pos] + patch + code[insert_pos:]
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
-          print("Patch PSP Pro aplicado com sucesso em Core/Config.cpp!")
-          '
 
-      - name: Build APK 32-bit
+          # 4. Cortes Cirurgicos na Interface (MainScreen, GameSettingsScreen, PauseScreen)
+          def comment_lines_matching(filepath, patterns):
+              if not os.path.exists(filepath):
+                  return
+              with open(filepath, "r", encoding="utf-8") as f:
+                  lines = f.readlines()
+              new_lines = []
+              skip_stmt = False
+              for line in lines:
+                  if skip_stmt:
+                      new_lines.append("// [LITE V2] " + line)
+                      if ";" in line:
+                          skip_stmt = False
+                      continue
+                  if any(p in line for p in patterns) and not line.strip().startswith("//"):
+                      new_lines.append("// [LITE V2] " + line)
+                      if ";" not in line:
+                          skip_stmt = True
+                  else:
+                      new_lines.append(line)
+              with open(filepath, "w", encoding="utf-8") as f:
+                  f.writelines(new_lines)
+              print(f"Interface otimizada: {filepath}")
+
+          # Tela Inicial e Aba Jogos
+          comment_lines_matching("UI/MainScreen.cpp", [
+              '"Recent"',
+              '"Homebrew & Demos"',
+              '"Load..."',
+              '"About PPSSPP"',
+              '"www.ppsspp.org"',
+              '"Buy PPSSPP Gold"',
+              '"Browse..."',
+              '"How do I get games?"',
+              '"How do I get homebrew & demos?"',
+              '"Homebrew store"',
+              '"Pin"',
+              "I_FOLDER_UPLOAD",
+              "I_GRID",
+              "I_LIST",
+              "I_GEAR",
+          ])
+
+          # Configuracoes (Remove abas Geral, Rede, Ferramentas e opcoes inuteis de Sistema)
+          comment_lines_matching("UI/GameSettingsScreen.cpp", [
+              'AddTab("General"',
+              'AddTab("Networking"',
+              'AddTab("Tools"',
+              '"Enable plugins"',
+              '"Savestate slot backups"',
+              '"Ask for confirmation on load"',
+              '"Memory stick size"',
+          ])
+
+          # Menu de Pausa (Mantem apenas Continuar, Salvar, Carregar, Config, Reiniciar, Sair)
+          comment_lines_matching("UI/PauseScreen.cpp", [
+              '"RetroAchievements"',
+              '"Achievements"',
+              '"Networking"',
+              '"Chat"',
+              '"Take Screenshot"',
+              '"Screenshot"',
+              '"Record"',
+              '"Create Game Shortcut"',
+              '"Save Map File"',
+          ])
+          EOF
+          python3 patch_v2.py
+          rm -f patch_v2.py
+
+      - name: Build APK 32-bit Otimizado
+        env:
+          CFLAGS: "-O3 -mfpu=neon -fomit-frame-pointer"
+          CXXFLAGS: "-O3 -mfpu=neon -fomit-frame-pointer"
         run: |
           chmod +x ./gradlew
           ./gradlew assembleNormalOptimized -PabiFilters=armeabi-v7a --stacktrace
@@ -184,5 +299,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PSP-Pro-TVBox-Lite-32bit
+          name: PSP-PRO-LITE-V2-32bit
           path: "**/*.apk"
