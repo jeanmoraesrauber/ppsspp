@@ -226,7 +226,7 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos Seguros na Interface (somente chamadas UI, sem quebrar variaveis locais)
+          # 4. Cortes Cirurgicos Seguros na Interface
           def comment_ui_calls(filepath, patterns, var_prefixes=None):
               if not os.path.exists(filepath):
                   return
@@ -234,6 +234,19 @@ jobs:
                   var_prefixes = []
               with open(filepath, "r", encoding="utf-8") as f:
                   lines = f.readlines()
+
+              # Passo 1: Identifica variaveis locais declaradas nas linhas que serao comentadas
+              removed_vars = set(var_prefixes)
+              for line in lines:
+                  stripped = line.strip()
+                  is_ui_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
+                  if not stripped.startswith("//") and is_ui_add and any(p in line for p in patterns):
+                      m = re.match(r"^(?:auto|Choice|PopupMultiChoice|CheckBox|Button|View|TextView)\s*\*?\s*([a-zA-Z0-9_]+)\s*=", stripped)
+                      if m:
+                          removed_vars.add(m.group(1) + "->")
+                          removed_vars.add(m.group(1) + ".")
+
+              # Passo 2: Comenta as chamadas e qualquer metodo encadeado nas variaveis removidas
               new_lines = []
               in_comment_block = False
               paren_depth = 0
@@ -253,7 +266,7 @@ jobs:
 
                   is_ui_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
                   matches_pattern = is_ui_add and any(p in line for p in patterns)
-                  matches_var = any(stripped.startswith(vp) for vp in var_prefixes)
+                  matches_var = any(stripped.startswith(vp) for vp in removed_vars)
 
                   if not stripped.startswith("//") and (matches_pattern or matches_var):
                       new_lines.append("// [LITE V2] " + line)
@@ -266,9 +279,9 @@ jobs:
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Interface otimizada com seguranca: {filepath}")
+              print(f"Interface otimizada com seguranca: {filepath} (vars removidas: {removed_vars})")
 
-          # Tela Inicial e Aba Jogos (inclui linhas gold->... que usavam a variavel gold)
+          # Tela Inicial e Aba Jogos
           comment_ui_calls("UI/MainScreen.cpp", [
               '"Load..."',
               '"About PPSSPP"',
@@ -283,7 +296,7 @@ jobs:
               "I_GRID",
               "I_LIST",
               "I_GEAR",
-          ], var_prefixes=["gold->"])
+          ], var_prefixes=["gold->", "browse->", "store->", "pin->"])
 
           # Configuracoes (Remove abas Geral, Rede, Ferramentas e opcoes inuteis de Sistema)
           comment_ui_calls("UI/GameSettingsScreen.cpp", [
@@ -296,7 +309,7 @@ jobs:
               '"Memory stick size"',
           ])
 
-          # Menu de Pausa (Mantem apenas Continuar, Salvar, Carregar, Config, Reiniciar, Sair)
+          # Menu de Pausa
           comment_ui_calls("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
