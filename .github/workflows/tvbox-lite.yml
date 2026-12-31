@@ -218,32 +218,48 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos na Interface (MainScreen, GameSettingsScreen, PauseScreen)
-          def comment_lines_matching(filepath, patterns):
+          # 4. Cortes Cirurgicos na Interface com balanco de parenteses/chaves
+          def comment_statements_matching(filepath, patterns):
               if not os.path.exists(filepath):
                   return
               with open(filepath, "r", encoding="utf-8") as f:
                   lines = f.readlines()
               new_lines = []
-              skip_stmt = False
+              in_comment_block = False
+              paren_depth = 0
+              brace_depth = 0
+
               for line in lines:
-                  if skip_stmt:
+                  stripped = line.strip()
+                  if in_comment_block:
                       new_lines.append("// [LITE V2] " + line)
-                      if ";" in line:
-                          skip_stmt = False
+                      paren_depth += line.count("(") - line.count(")")
+                      brace_depth += line.count("{") - line.count("}")
+                      if paren_depth <= 0 and brace_depth <= 0 and ";" in line:
+                          in_comment_block = False
+                          paren_depth = 0
+                          brace_depth = 0
                       continue
-                  if any(p in line for p in patterns) and not line.strip().startswith("//"):
+
+                  if not stripped.startswith("//") and any(p in line for p in patterns):
+                      # Evita comentar assinaturas de funcao ou cabecalhos de if/else
+                      if stripped.startswith(("if ", "if(", "else", "void ", "bool ", "int ")):
+                          new_lines.append(line)
+                          continue
                       new_lines.append("// [LITE V2] " + line)
-                      if ";" not in line:
-                          skip_stmt = True
+                      paren_depth = line.count("(") - line.count(")")
+                      brace_depth = line.count("{") - line.count("}")
+                      if paren_depth > 0 or brace_depth > 0 or ";" not in line:
+                          in_comment_block = True
                   else:
                       new_lines.append(line)
+
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Interface otimizada: {filepath}")
+              print(f"Interface otimizada com seguranca: {filepath}")
 
           # Tela Inicial e Aba Jogos
-          comment_lines_matching("UI/MainScreen.cpp", [
+          comment_statements_matching("UI/MainScreen.cpp", [
               '"Recent"',
               '"Homebrew & Demos"',
               '"Load..."',
@@ -262,7 +278,7 @@ jobs:
           ])
 
           # Configuracoes (Remove abas Geral, Rede, Ferramentas e opcoes inuteis de Sistema)
-          comment_lines_matching("UI/GameSettingsScreen.cpp", [
+          comment_statements_matching("UI/GameSettingsScreen.cpp", [
               'AddTab("General"',
               'AddTab("Networking"',
               'AddTab("Tools"',
@@ -273,7 +289,7 @@ jobs:
           ])
 
           # Menu de Pausa (Mantem apenas Continuar, Salvar, Carregar, Config, Reiniciar, Sair)
-          comment_lines_matching("UI/PauseScreen.cpp", [
+          comment_statements_matching("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
               '"Networking"',
