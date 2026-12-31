@@ -100,24 +100,28 @@ jobs:
                       f.write(new_xml)
           print("Nome do app atualizado para PSP PRO LITE V2!")
 
-          # Le Config.h para validar variaveis reais
+          # Le Config.h e Config.cpp para validar somente membros reais da struct Config
           with open("Core/Config.h", "r", encoding="utf-8") as f:
               config_h = re.sub(r"//.*", "", f.read())
 
+          with open("Core/Config.cpp", "r", encoding="utf-8") as f:
+              code = f.read()
+
           def has_var(var_name):
-              return re.search(r"\b(?:bool|int|float|std::string)\s+" + re.escape(var_name) + r"\b", config_h) is not None
+              in_header = re.search(r"\b(?:bool|int|float|std::string)\s+" + re.escape(var_name) + r"\b", config_h) is not None
+              in_cpp = re.search(r"\bConfigSetting\s*\([^)]*?&Config::" + re.escape(var_name) + r"\b", code) is not None
+              return in_header and in_cpp
 
           def safe_lines(lines_dict):
               out = []
               for var_name, line in lines_dict.items():
                   if has_var(var_name):
                       out.append("    " + line)
+                  else:
+                      print(f"Ignorando variavel inexistente em Config: {var_name}")
               return "\n".join(out) + "\n"
 
           # 3. Otimizacoes de Nucleo, Desativacao de Rede/RA/Touch/Rewind e Perfil TVBox (Core/Config.cpp)
-          with open("Core/Config.cpp", "r", encoding="utf-8") as f:
-              code = f.read()
-
           load_target = "void Config::Load("
           load_idx = code.find(load_target)
           if load_idx == -1:
@@ -157,7 +161,6 @@ jobs:
               "bGridView1": "g_Config.bGridView1 = false;",
               "bGridView2": "g_Config.bGridView2 = false;",
               "iScreenRotation": "g_Config.iScreenRotation = 1;",
-              "bImmersiveMode": "g_Config.bImmersiveMode = true;",
               "iDefaultTab": "g_Config.iDefaultTab = 1;",
           }
           ui_patch = "\n    // === NUCLEO ENXUTO PSP PRO LITE V2 ===\n" + safe_lines(core_vars)
@@ -235,7 +238,6 @@ jobs:
               with open(filepath, "r", encoding="utf-8") as f:
                   lines = f.readlines()
 
-              # Passo 1: Identifica variaveis locais declaradas nas linhas que serao comentadas
               removed_vars = set(var_prefixes)
               for line in lines:
                   stripped = line.strip()
@@ -246,7 +248,6 @@ jobs:
                           removed_vars.add(m.group(1) + "->")
                           removed_vars.add(m.group(1) + ".")
 
-              # Passo 2: Comenta as chamadas e qualquer metodo encadeado nas variaveis removidas
               new_lines = []
               in_comment_block = False
               paren_depth = 0
@@ -279,9 +280,8 @@ jobs:
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Interface otimizada com seguranca: {filepath} (vars removidas: {removed_vars})")
+              print(f"Interface otimizada com seguranca: {filepath}")
 
-          # Tela Inicial e Aba Jogos
           comment_ui_calls("UI/MainScreen.cpp", [
               '"Load..."',
               '"About PPSSPP"',
@@ -298,7 +298,6 @@ jobs:
               "I_GEAR",
           ], var_prefixes=["gold->", "browse->", "store->", "pin->"])
 
-          # Configuracoes (Remove abas Geral, Rede, Ferramentas e opcoes inuteis de Sistema)
           comment_ui_calls("UI/GameSettingsScreen.cpp", [
               'AddTab("General"',
               'AddTab("Networking"',
@@ -309,7 +308,6 @@ jobs:
               '"Memory stick size"',
           ])
 
-          # Menu de Pausa
           comment_ui_calls("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
