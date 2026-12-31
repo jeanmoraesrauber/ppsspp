@@ -51,11 +51,19 @@ jobs:
           pip install -q Pillow
           cat << 'EOF' > patch_v2.py
           import os, sys, glob, re
-          from PIL import Image
+          from PIL import Image, ImageChops
 
-          # 1. Aplica o novo icone (icon.png) e gera o Banner retangular (320x180) para Android TV
+          # 1. Aplica o novo icone (icon.png) cortando eventuais bordas brancas e gera o Banner (320x180)
           if os.path.exists("icon.png"):
               src_icon = Image.open("icon.png").convert("RGBA")
+              # Remove bordas brancas externas automaticamente
+              bg = Image.new("RGBA", src_icon.size, (255, 255, 255, 255))
+              diff = ImageChops.difference(src_icon.convert("RGB"), bg.convert("RGB"))
+              diff = ImageChops.add(diff, diff, 2.0, -30)
+              bbox = diff.getbbox()
+              if bbox:
+                  src_icon = src_icon.crop(bbox)
+
               for img_path in glob.glob("android/res/**/*.png", recursive=True):
                   low = img_path.lower()
                   if "ic_launcher" in low or "icon" in low:
@@ -79,7 +87,7 @@ jobs:
                           banner_bg.save(img_path)
                       except Exception:
                           pass
-              print("Novo icon.png e Banner TV Box aplicados com sucesso!")
+              print("Novo icon.png (sem bordas) e Banner TV Box aplicados com sucesso!")
           else:
               print("Aviso: icon.png nao encontrado na raiz.")
 
@@ -151,6 +159,7 @@ jobs:
               "bGridView2": "g_Config.bGridView2 = false;",
               "iScreenRotation": "g_Config.iScreenRotation = 1;",
               "bImmersiveMode": "g_Config.bImmersiveMode = true;",
+              "iDefaultTab": "g_Config.iDefaultTab = 1;",
           }
           ui_patch = "\n    // === NUCLEO ENXUTO PSP PRO LITE V2 ===\n" + safe_lines(core_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
@@ -218,8 +227,8 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos na Interface com balanco de parenteses/chaves
-          def comment_statements_matching(filepath, patterns):
+          # 4. Cortes Cirurgicos Seguros na Interface (somente chamadas UI Add/AddTab, sem quebrar declaracoes de arrays)
+          def comment_ui_calls(filepath, patterns):
               if not os.path.exists(filepath):
                   return
               with open(filepath, "r", encoding="utf-8") as f:
@@ -227,29 +236,23 @@ jobs:
               new_lines = []
               in_comment_block = False
               paren_depth = 0
-              brace_depth = 0
 
               for line in lines:
                   stripped = line.strip()
                   if in_comment_block:
                       new_lines.append("// [LITE V2] " + line)
                       paren_depth += line.count("(") - line.count(")")
-                      brace_depth += line.count("{") - line.count("}")
-                      if paren_depth <= 0 and brace_depth <= 0 and ";" in line:
+                      if paren_depth <= 0 and ";" in line:
                           in_comment_block = False
                           paren_depth = 0
-                          brace_depth = 0
                       continue
 
-                  if not stripped.startswith("//") and any(p in line for p in patterns):
-                      # Evita comentar assinaturas de funcao ou cabecalhos de if/else
-                      if stripped.startswith(("if ", "if(", "else", "void ", "bool ", "int ")):
-                          new_lines.append(line)
-                          continue
+                  # So comenta linhas que realmente adicionam elementos de UI (->Add, AddTab, AddChoice)
+                  is_ui_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
+                  if is_ui_add and not stripped.startswith("//") and any(p in line for p in patterns):
                       new_lines.append("// [LITE V2] " + line)
                       paren_depth = line.count("(") - line.count(")")
-                      brace_depth = line.count("{") - line.count("}")
-                      if paren_depth > 0 or brace_depth > 0 or ";" not in line:
+                      if paren_depth > 0 or ";" not in line:
                           in_comment_block = True
                   else:
                       new_lines.append(line)
@@ -258,10 +261,8 @@ jobs:
                   f.writelines(new_lines)
               print(f"Interface otimizada com seguranca: {filepath}")
 
-          # Tela Inicial e Aba Jogos
-          comment_statements_matching("UI/MainScreen.cpp", [
-              '"Recent"',
-              '"Homebrew & Demos"',
+          # Tela Inicial e Aba Jogos (nao toca na declaracao de arrays como defaultTabs[])
+          comment_ui_calls("UI/MainScreen.cpp", [
               '"Load..."',
               '"About PPSSPP"',
               '"www.ppsspp.org"',
@@ -278,7 +279,7 @@ jobs:
           ])
 
           # Configuracoes (Remove abas Geral, Rede, Ferramentas e opcoes inuteis de Sistema)
-          comment_statements_matching("UI/GameSettingsScreen.cpp", [
+          comment_ui_calls("UI/GameSettingsScreen.cpp", [
               'AddTab("General"',
               'AddTab("Networking"',
               'AddTab("Tools"',
@@ -289,7 +290,7 @@ jobs:
           ])
 
           # Menu de Pausa (Mantem apenas Continuar, Salvar, Carregar, Config, Reiniciar, Sair)
-          comment_statements_matching("UI/PauseScreen.cpp", [
+          comment_ui_calls("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
               '"Networking"',
