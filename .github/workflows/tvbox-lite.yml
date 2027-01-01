@@ -53,9 +53,12 @@ jobs:
           import os, sys, glob, re
           from PIL import Image, ImageChops
 
-          # 1. Aplica o novo icone (icon.png) cortando eventuais bordas brancas e gera o Banner (320x180)
-          if os.path.exists("icon.png"):
-              src_icon = Image.open("icon.png").convert("RGBA")
+          # 1. Procura o icon.png em qualquer lugar do repositorio e aplica em todas as pastas res do Android
+          found_icons = [p for p in glob.glob("**/*", recursive=True) if os.path.basename(p).lower() == "icon.png" and "res" not in p.replace("\\", "/").split("/")]
+          if found_icons:
+              icon_file = found_icons[0]
+              print(f"Icone encontrado em: {icon_file}")
+              src_icon = Image.open(icon_file).convert("RGBA")
               bg = Image.new("RGBA", src_icon.size, (255, 255, 255, 255))
               diff = ImageChops.difference(src_icon.convert("RGB"), bg.convert("RGB"))
               diff = ImageChops.add(diff, diff, 2.0, -30)
@@ -63,14 +66,26 @@ jobs:
               if bbox:
                   src_icon = src_icon.crop(bbox)
 
-              for img_path in glob.glob("android/res/**/*.png", recursive=True):
-                  low = img_path.lower()
+              # Remove icones adaptativos XML (v26) que forcam o icone padrao do PPSSPP no Android novo / TV Box
+              for xml_icon in glob.glob("android/**/res/mipmap-anydpi-v26/*.xml", recursive=True):
+                  try:
+                      os.remove(xml_icon)
+                      print(f"Removido icone adaptativo XML: {xml_icon}")
+                  except Exception:
+                      pass
+
+              replaced_count = 0
+              for img_path in glob.glob("android/**/res/**/*.*", recursive=True):
+                  low = os.path.basename(img_path).lower()
+                  if not (low.endswith(".png") or low.endswith(".webp")):
+                      continue
                   if "ic_launcher" in low or "icon" in low:
                       try:
                           target = Image.open(img_path)
                           w, h = target.size
                           resized = src_icon.resize((w, h), Image.Resampling.LANCZOS)
                           resized.save(img_path)
+                          replaced_count += 1
                       except Exception:
                           pass
                   elif "banner" in low:
@@ -84,14 +99,15 @@ jobs:
                           pos_y = (bh - icon_h) // 2
                           banner_bg.paste(icon_resized, (pos_x, pos_y), icon_resized)
                           banner_bg.save(img_path)
+                          replaced_count += 1
                       except Exception:
                           pass
-              print("Novo icon.png (sem bordas) e Banner TV Box aplicados com sucesso!")
+              print(f"Novo icone e Banner TV Box aplicados em {replaced_count} arquivos!")
           else:
-              print("Aviso: icon.png nao encontrado na raiz.")
+              print("Aviso: Nenhum icon.png encontrado no repositorio.")
 
           # 2. Renomeia o aplicativo para "PSP PRO LITE V2"
-          for xml_path in glob.glob("android/res/**/strings.xml", recursive=True):
+          for xml_path in glob.glob("android/**/res/**/strings.xml", recursive=True):
               with open(xml_path, "r", encoding="utf-8") as f:
                   xml = f.read()
               new_xml = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\1PSP PRO LITE V2\2', xml)
@@ -229,7 +245,7 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos Seguros na Interface
+          # 4. Cortes Cirurgicos Seguros na Interface (Menu Ultra Minimalista)
           def comment_ui_calls(filepath, patterns, var_prefixes=None):
               if not os.path.exists(filepath):
                   return
@@ -282,21 +298,43 @@ jobs:
                   f.writelines(new_lines)
               print(f"Interface otimizada com seguranca: {filepath}")
 
+          # Remove abas Recentes, Homebrew & Demos, e botoes Gold/Sobre/Site
           comment_ui_calls("UI/MainScreen.cpp", [
+              '"Recent"',
               '"Load..."',
               '"About PPSSPP"',
               '"www.ppsspp.org"',
               '"Buy PPSSPP Gold"',
+              '"Homebrew & Demos"',
+              '"Homebrew store"',
+              '"How do I get homebrew & demos?"',
+              '"How do I get games?"',
+          ], var_prefixes=["gold->", "store->"])
+
+          # Remove Casinha, SD, Atualizar, Procurar, Grade, Lista, Engrenagem, Fixar e Como obter jogos
+          comment_ui_calls("UI/GameBrowser.cpp", [
               '"Browse..."',
               '"How do I get games?"',
               '"How do I get homebrew & demos?"',
               '"Homebrew store"',
               '"Pin"',
+              '"Unpin"',
+              "I_HOME",
+              "I_SD",
+              "I_RELOAD",
               "I_FOLDER_UPLOAD",
               "I_GRID",
               "I_LIST",
               "I_GEAR",
-          ], var_prefixes=["gold->", "browse->", "store->", "pin->"])
+          ], var_prefixes=["browse->", "store->", "pin->", "unpin->", "homeBtn->", "sdBtn->"])
+
+          # Troca o nome e versao no canto superior direito do menu principal
+          if os.path.exists("UI/MainScreen.cpp"):
+              with open("UI/MainScreen.cpp", "r", encoding="utf-8") as f:
+                  ms_code = f.read()
+              ms_code = ms_code.replace("PPSSPP_GIT_VERSION", '"PSP PRO LITE V2"')
+              with open("UI/MainScreen.cpp", "w", encoding="utf-8") as f:
+                  f.write(ms_code)
 
           comment_ui_calls("UI/GameSettingsScreen.cpp", [
               'AddTab("General"',
