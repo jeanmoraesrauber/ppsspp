@@ -46,7 +46,7 @@ jobs:
           fi
           echo "Assets extras removidos com sucesso!"
 
-      - name: Aplicar PSP PRO LITE V2 (Icone, Nome, Cortes Reais de UI e Otimizacoes Extremas)
+      - name: Aplicar PSP PRO LITE V2 (Icone, Nome, Cortes Seguros de UI e Otimizacoes Extremas)
         run: |
           pip install -q Pillow
           cat << 'EOF' > patch_v2.py
@@ -177,7 +177,7 @@ jobs:
               "bGridView1": "g_Config.bGridView1 = false;",
               "bGridView2": "g_Config.bGridView2 = false;",
               "iScreenRotation": "g_Config.iScreenRotation = 1;",
-              "iDefaultTab": "g_Config.iDefaultTab = 0;",
+              "iDefaultTab": "g_Config.iDefaultTab = 1;",
           }
           ui_patch = "\n    // === NUCLEO ENXUTO PSP PRO LITE V2 ===\n" + safe_lines(core_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
@@ -245,21 +245,12 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos Reais na Interface (Menu Principal + GameBrowser + Configuracoes)
-          def strip_ui_statements(filepath, patterns, extra_var_names=None):
+          # 4. Cortes Blindados na Interface (Nunca apaga variaveis C++, evita 100% de undeclared identifier)
+          def safe_hide_or_strip(filepath, strip_patterns, hide_tab_patterns=None):
               if not os.path.exists(filepath):
                   return
               with open(filepath, "r", encoding="utf-8") as f:
                   lines = f.readlines()
-
-              removed_vars = set(extra_var_names or [])
-              for line in lines:
-                  s = line.strip()
-                  if not s.startswith("//") and ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line):
-                      if any(p in line for p in patterns):
-                          m = re.match(r"^(?:auto|Choice|PopupMultiChoice|CheckBox|Button|View|TextView|LinearLayout|TabHolder)\s*\*?\s*([a-zA-Z0-9_]+)\s*=", s)
-                          if m:
-                              removed_vars.add(m.group(1))
 
               new_lines = []
               in_block = False
@@ -278,11 +269,25 @@ jobs:
                           b_depth = 0
                       continue
 
-                  is_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
-                  hit_pattern = is_add and any(p in line for p in patterns)
-                  hit_var = any(re.match(r"^" + re.escape(v) + r"\s*(?:->|\.|=|\()", s) for v in removed_vars)
+                  # A) Se for uma aba (AddTab) que queremos ocultar sem quebrar indices/variaveis C++:
+                  if hide_tab_patterns and not s.startswith("//") and "AddTab(" in line and any(p in line for p in hide_tab_patterns):
+                      new_lines.append(line)
+                      indent = line[:len(line) - len(line.lstrip())]
+                      # Verifica se a linha tem formato: tabHolder_->AddTab(...) ou auto x = tabHolder_->AddTab(...)
+                      m_holder = re.search(r"([a-zA-Z0-9_]+)->AddTab\(", s)
+                      if m_holder and ";" in line:
+                          holder_name = m_holder.group(1)
+                          new_lines.append(f"{indent}if ({holder_name}->GetTabChoices().size() > 0) {{ {holder_name}->GetTabChoices().back()->SetVisibility(UI::V_GONE); }} // [LITE V2]\n")
+                      continue
 
-                  if not s.startswith("//") and (hit_pattern or hit_var):
+                  # B) Se for um botao simples (->Add / ->AddChoice) que NAO declara variavel usada depois:
+                  is_simple_add = (
+                      not s.startswith("//")
+                      and ("->Add(" in line or "->AddChoice(" in line)
+                      and "=" not in s.split("->")[0]
+                      and any(p in line for p in strip_patterns)
+                  )
+                  if is_simple_add:
                       indent = line[:len(line) - len(line.lstrip())]
                       new_lines.append(f"{indent}(void)0; // [LITE V2] {s}\n")
                       p_depth = line.count("(") - line.count(")")
@@ -294,56 +299,49 @@ jobs:
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Interface enxugada com protecao de sintaxe: {filepath}")
+              print(f"Interface blindada e otimizada com sucesso: {filepath}")
 
-          # 4A. Menu Principal: Remove abas Recentes, Homebrew & Demos, Gold, Sobre e Site
-          strip_ui_statements("UI/MainScreen.cpp", [
-              '"Recent"',
-              '"Homebrew"',
-              '"Homebrew & Demos"',
-              '"Load..."',
-              '"About PPSSPP"',
-              '"www.ppsspp.org"',
-              '"Buy PPSSPP Gold"',
-              '"Homebrew store"',
-              '"How do I get homebrew & demos?"',
-              '"How do I get games?"',
-          ], extra_var_names=["gold", "store", "recentTab", "homebrewTab"])
+          # 4A. Menu Principal (MainScreen.cpp): Oculta abas Recent e Homebrew & Demos sem quebrar gamesTab!
+          safe_hide_or_strip(
+              "UI/MainScreen.cpp",
+              strip_patterns=[
+                  '"Load..."',
+                  '"About PPSSPP"',
+                  '"www.ppsspp.org"',
+                  '"Buy PPSSPP Gold"',
+                  '"Homebrew store"',
+                  '"How do I get homebrew & demos?"',
+                  '"How do I get games?"',
+              ],
+              hide_tab_patterns=[
+                  '"Recent"',
+                  '"Homebrew"',
+                  '"Homebrew & Demos"',
+              ]
+          )
 
-          # 4B. GameBrowser: Remove todos os botoes e icones da barra de pastas (Casinha, SD, Procurar, Grade, Lista, Atualizar, Engrenagem, Fixar, Como obter jogos)
-          strip_ui_statements("UI/GameBrowser.cpp", [
-              '"Browse..."',
-              '"How do I get games?"',
-              '"How do I get homebrew & demos?"',
-              '"Homebrew store"',
-              '"Pin"',
-              '"Unpin"',
-              "I_HOME",
-              "I_SD",
-              "I_RELOAD",
-              "I_ARROW_CIRCLE",
-              "I_FOLDER_UPLOAD",
-              "I_GRID",
-              "I_LIST",
-              "I_GEAR",
-          ], extra_var_names=["browse", "store", "pin", "unpin", "homeBtn", "sdBtn", "reloadBtn", "gridBtn", "listBtn"])
+          # 4B. GameBrowser (GameBrowser.cpp): Remove botoes e icones da barra de pastas com seguranca
+          safe_hide_or_strip(
+              "UI/GameBrowser.cpp",
+              strip_patterns=[
+                  '"Browse..."',
+                  '"How do I get games?"',
+                  '"How do I get homebrew & demos?"',
+                  '"Homebrew store"',
+                  '"Pin"',
+                  '"Unpin"',
+                  "I_HOME",
+                  "I_SD",
+                  "I_RELOAD",
+                  "I_ARROW_CIRCLE",
+                  "I_FOLDER_UPLOAD",
+                  "I_GRID",
+                  "I_LIST",
+                  "I_GEAR",
+              ]
+          )
 
-          # Remove tambem qualquer barra superior (topBar_) residual no GameBrowser.cpp para nao sobrar icones soltos
-          if os.path.exists("UI/GameBrowser.cpp"):
-              with open("UI/GameBrowser.cpp", "r", encoding="utf-8") as f:
-                  gb_lines = f.readlines()
-              fixed_gb = []
-              for l in gb_lines:
-                  s = l.strip()
-                  if not s.startswith("//") and ("I_LIST" in l or "I_GRID" in l or "I_RELOAD" in l or "I_ARROW_CIRCLE" in l) and "Add(" in l:
-                      indent = l[:len(l) - len(l.lstrip())]
-                      fixed_gb.append(f"{indent}(void)0; // [LITE V2] {s}\n")
-                  else:
-                      fixed_gb.append(l)
-              with open("UI/GameBrowser.cpp", "w", encoding="utf-8") as f:
-                  f.writelines(fixed_gb)
-
-          # Ajuste no MainScreen.cpp (limpa ponteiros de abas removidas e troca texto de versao)
+          # Ajuste seguro no texto da versao em MainScreen.cpp
           if os.path.exists("UI/MainScreen.cpp"):
               with open("UI/MainScreen.cpp", "r", encoding="utf-8") as f:
                   ms_lines = f.readlines()
@@ -351,66 +349,41 @@ jobs:
               for l in ms_lines:
                   if "PPSSPP_GIT_VERSION" in l and ("Add(" in l or "TextView" in l or "SetText" in l):
                       l = l.replace("PPSSPP_GIT_VERSION", '"PSP PRO LITE V2"')
-                  if ("recentTab" in l or "homebrewTab" in l) and not l.strip().startswith("//") and "(void)0;" not in l:
-                      indent = l[:len(l) - len(l.lstrip())]
-                      l = f"{indent}(void)0; // [LITE V2] {l.strip()}\n"
                   fixed_ms.append(l)
               with open("UI/MainScreen.cpp", "w", encoding="utf-8") as f:
                   f.writelines(fixed_ms)
 
-          # 4C. Configuracoes (UI/GameSettingsScreen.cpp): Remove as abas Geral, Rede e Ferramentas
-          if os.path.exists("UI/GameSettingsScreen.cpp"):
-              with open("UI/GameSettingsScreen.cpp", "r", encoding="utf-8") as f:
-                  gs_lines = f.readlines()
-              fixed_gs = []
-              in_tab_block = False
-              p_depth = 0
-              for l in gs_lines:
-                  s = l.strip()
-                  if in_tab_block:
-                      fixed_gs.append("// [LITE V2] " + l)
-                      p_depth += l.count("(") - l.count(")")
-                      if p_depth <= 0 and ";" in l:
-                          in_tab_block = False
-                          p_depth = 0
-                      continue
+          # 4C. Configuracoes (GameSettingsScreen.cpp): Oculta abas General, Networking e Tools sem quebrar variaveis C++
+          safe_hide_or_strip(
+              "UI/GameSettingsScreen.cpp",
+              strip_patterns=[
+                  '"Enable plugins"',
+                  '"Savestate slot backups"',
+                  '"Ask for confirmation on load"',
+                  '"Memory stick size"',
+              ],
+              hide_tab_patterns=[
+                  '"General"',
+                  '"Networking"',
+                  '"Tools"',
+              ]
+          )
 
-                  # Identifica criacao das abas General, Networking e Tools em qualquer formato de chamada AddTab
-                  is_unwanted_tab = (
-                      not s.startswith("//")
-                      and "AddTab(" in l
-                      and any(tab in l for tab in ['"General"', '"Networking"', '"Tools"', 'T("General")', 'T("Networking")', 'T("Tools")'])
-                  )
-                  # Evita tambem erro caso o codigo tente mudar foco para uma dessas abas removidas
-                  is_unwanted_ref = (
-                      not s.startswith("//")
-                      and any(ref in l for ref in ["generalTab", "networkTab", "toolsTab"])
-                      and "->" in l
-                  )
-
-                  if is_unwanted_tab or is_unwanted_ref:
-                      indent = l[:len(l) - len(l.lstrip())]
-                      fixed_gs.append(f"{indent}(void)0; // [LITE V2] {s}\n")
-                      p_depth = l.count("(") - l.count(")")
-                      if p_depth > 0 or ";" not in l:
-                          in_tab_block = True
-                  else:
-                      fixed_gs.append(l)
-              with open("UI/GameSettingsScreen.cpp", "w", encoding="utf-8") as f:
-                  f.writelines(fixed_gs)
-              print("Abas Geral, Rede e Ferramentas removidas de GameSettingsScreen.cpp!")
-
-          strip_ui_statements("UI/PauseScreen.cpp", [
-              '"RetroAchievements"',
-              '"Achievements"',
-              '"Networking"',
-              '"Chat"',
-              '"Take Screenshot"',
-              '"Screenshot"',
-              '"Record"',
-              '"Create Game Shortcut"',
-              '"Save Map File"',
-          ])
+          # 4D. Menu de Pausa (PauseScreen.cpp): Remove itens extras
+          safe_hide_or_strip(
+              "UI/PauseScreen.cpp",
+              strip_patterns=[
+                  '"RetroAchievements"',
+                  '"Achievements"',
+                  '"Networking"',
+                  '"Chat"',
+                  '"Take Screenshot"',
+                  '"Screenshot"',
+                  '"Record"',
+                  '"Create Game Shortcut"',
+                  '"Save Map File"',
+              ]
+          )
           EOF
           python3 patch_v2.py
           rm -f patch_v2.py
