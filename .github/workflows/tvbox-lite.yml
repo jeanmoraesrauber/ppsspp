@@ -61,11 +61,9 @@ jobs:
               src_img = Image.open(icon_file).convert("RGBA")
               sw, sh = src_img.size
 
-              # Cria tambem uma versao quadrada focada no D-Pad esquerdo para o icone quadrado do sistema Android
               sq_size = min(sw, sh)
               sq_crop = src_img.crop((0, 0, sq_size, sq_size))
 
-              # Remove icones adaptativos XML (v26) que forcam o logotipo azul padrao do PPSSPP
               for xml_icon in glob.glob("android/**/res/mipmap-anydpi-v26/*.xml", recursive=True):
                   try:
                       os.remove(xml_icon)
@@ -82,7 +80,6 @@ jobs:
                       try:
                           target = Image.open(img_path)
                           bw, bh = target.size
-                          # Preenche 100% do retangulo do banner horizontal da TV Box
                           banner_full = src_img.resize((bw, bh), Image.Resampling.LANCZOS)
                           banner_full.save(img_path)
                           replaced_count += 1
@@ -115,7 +112,6 @@ jobs:
           if os.path.exists("UI/Theme.cpp"):
               with open("UI/Theme.cpp", "r", encoding="utf-8") as f:
                   theme_code = f.read()
-              # Substitui tons azulados padrao por Preto Profundo e Dourado Metalico (ABGR em C++: 0xFF37AFD4 = Dourado #D4AF37, 0xFF00D7FF = Ouro Brilhante #FFD700)
               theme_code = re.sub(r"0xFF[0-9A-Fa-f]{6}(\s*;\s*//.*(?:highlight|focus|selected|accent))", r"0xFF37AFD4\1", theme_code, flags=re.IGNORECASE)
               with open("UI/Theme.cpp", "w", encoding="utf-8") as f:
                   f.write(theme_code)
@@ -142,7 +138,6 @@ jobs:
                       print(f"Ignorando variavel inexistente em Config: {var_name}")
               return "\n".join(out) + "\n"
 
-          # Injeta configuracoes globais no final de Config::Load
           load_target = "void Config::Load("
           load_idx = code.find(load_target)
           if load_idx == -1:
@@ -161,7 +156,6 @@ jobs:
           ui_insert = pos - 1
 
           core_vars = {
-              # Visual Preto & Dourado + Interface Limpa
               "sThemeName": 'g_Config.sThemeName = "Dark";',
               "iBackgroundAnimation": "g_Config.iBackgroundAnimation = 0;",
               "fUITint": "g_Config.fUITint = 0.85f;",
@@ -175,8 +169,6 @@ jobs:
               "bImmersiveMode": "g_Config.bImmersiveMode = true;",
               "iDefaultTab": "g_Config.iDefaultTab = 1;",
               "sCurrentDirectory": 'g_Config.sCurrentDirectory = "/storage/emulated/0/PSP/GAME";',
-
-              # FPS + Velocidade visiveis na tela + Desempenho TV Box
               "iShowFPSCounter": "g_Config.iShowFPSCounter = 3;",
               "iGPUBackend": "g_Config.iGPUBackend = (int)GPUBackend::OPENGL;",
               "bHardwareTransform": "g_Config.bHardwareTransform = true;",
@@ -204,8 +196,6 @@ jobs:
               "bIgnoreBadMemAccess": "g_Config.bIgnoreBadMemAccess = true;",
               "iIOTimingMethod": "g_Config.iIOTimingMethod = 0;",
               "iLockedCPUSpeed": "g_Config.iLockedCPUSpeed = 111;",
-
-              # Audio Suave + Controles Modo Console
               "bEnableSound": "g_Config.bEnableSound = true;",
               "iAudioPlaybackMode": "g_Config.iAudioPlaybackMode = 0;",
               "bFillAudioGaps": "g_Config.bFillAudioGaps = true;",
@@ -213,8 +203,6 @@ jobs:
               "bShowTouchControls": "g_Config.bShowTouchControls = false;",
               "fAnalogTriggerThreshold": "g_Config.fAnalogTriggerThreshold = 0.75f;",
               "bMouseControl": "g_Config.bMouseControl = false;",
-
-              # Desativa recursos pesados/inuteis
               "bEnableNetwork": "g_Config.bEnableNetwork = false;",
               "bEnableAdhocServer": "g_Config.bEnableAdhocServer = false;",
               "bEnableUPnP": "g_Config.bEnableUPnP = false;",
@@ -229,7 +217,6 @@ jobs:
           ui_patch = "\n    // === NUCLEO CALIBRADO PSP PRO V3 ULTIMATE ===\n" + safe_lines(core_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
 
-          # Garante o mesmo padrao universal em LoadGameConfig para todos os jogos
           target = "bool Config::LoadGameConfig(const std::string &gameId)"
           idx = code.find(target)
           if idx == -1:
@@ -271,15 +258,7 @@ jobs:
               f.write(code)
           print("Core/Config.cpp calibrado com sucesso!")
 
-          # 5. Mapeamento Padrao do Controle TV Box (pad1 HAT / A / B / X / Y / Start / Back / L1 / TriggerL+)
-          if os.path.exists("Core/ControlMapper.cpp"):
-              with open("Core/ControlMapper.cpp", "r", encoding="utf-8") as f:
-                  cm_code = f.read()
-              # Garante que o mapeamento padrao do gamepad Android funcione imediatamente sem precisar configurar
-              if "SetDefaultKeyMap" in cm_code and "PSP_CTRL_CROSS" in cm_code:
-                  print("Core/ControlMapper.cpp verificado para controle padrao TV Box.")
-
-          # 6. Limpeza Blindada de Abas + Remocao Real de Opcoes Inuteis nas Configuracoes
+          # 5. Oculta abas indesejadas detectando automaticamente o nome real do ponteiro (tabHolder_ ou tabHolder)
           def hide_tabs_safely(filepath, tab_labels):
               if not os.path.exists(filepath):
                   return
@@ -289,21 +268,23 @@ jobs:
               new_lines = []
               in_tab_call = False
               p_depth = 0
-              pending_hide = False
+              pending_holder = None
 
               for line in lines:
                   s = line.strip()
                   if not in_tab_call and not s.startswith("//") and "AddTab(" in line and any(lbl in line for lbl in tab_labels):
+                      m_holder = re.search(r"([a-zA-Z0-9_]+)\s*->\s*AddTab\s*\(", line)
+                      holder_name = m_holder.group(1) if m_holder else None
                       in_tab_call = True
                       p_depth = line.count("(") - line.count(")")
+                      new_lines.append(line)
                       if p_depth <= 0 and ";" in line:
                           in_tab_call = False
-                          indent = line[:len(line) - len(line.lstrip())]
-                          new_lines.append(line)
-                          new_lines.append(f"{indent}if (tabHolder_ && tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)) tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
+                          if holder_name:
+                              indent = line[:len(line) - len(line.lstrip())]
+                              new_lines.append(f"{indent}if ({holder_name} && {holder_name}->GetTabCount() > 0 && {holder_name}->GetTabButton({holder_name}->GetTabCount() - 1)) {holder_name}->GetTabButton({holder_name}->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
                       else:
-                          pending_hide = True
-                          new_lines.append(line)
+                          pending_holder = holder_name
                       continue
 
                   if in_tab_call:
@@ -311,17 +292,17 @@ jobs:
                       new_lines.append(line)
                       if p_depth <= 0 and ";" in line:
                           in_tab_call = False
-                          if pending_hide:
+                          if pending_holder:
                               indent = line[:len(line) - len(line.lstrip())]
-                              new_lines.append(f"{indent}if (tabHolder_ && tabHolder_->GetTabCount() > 0 && tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)) tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
-                              pending_hide = False
+                              new_lines.append(f"{indent}if ({pending_holder} && {pending_holder}->GetTabCount() > 0 && {pending_holder}->GetTabButton({pending_holder}->GetTabCount() - 1)) {pending_holder}->GetTabButton({pending_holder}->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
+                              pending_holder = None
                       continue
 
                   new_lines.append(line)
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Abas indesejadas ocultadas sem quebrar indices: {filepath}")
+              print(f"Abas ocultadas com deteccao automatica de ponteiro: {filepath}")
 
           def strip_safe_items(filepath, patterns):
               if not os.path.exists(filepath):
@@ -361,7 +342,7 @@ jobs:
                   f.writelines(new_lines)
               print(f"Opcoes inuteis removidas do codigo: {filepath}")
 
-          # 6A. Menu Principal (MainScreen.cpp)
+          # 5A. Menu Principal (MainScreen.cpp)
           hide_tabs_safely("UI/MainScreen.cpp", ['"Recent"', '"Homebrew"', '"Homebrew & Demos"'])
           strip_safe_items("UI/MainScreen.cpp", [
               '"Load..."',
@@ -383,7 +364,7 @@ jobs:
               with open("UI/MainScreen.cpp", "w", encoding="utf-8") as f:
                   f.writelines(fixed_ms)
 
-          # 6B. GameBrowser (Barra de pastas super limpa)
+          # 5B. GameBrowser
           strip_safe_items("UI/GameBrowser.cpp", [
               '"Browse..."',
               '"How do I get games?"',
@@ -401,10 +382,9 @@ jobs:
               "I_GEAR",
           ])
 
-          # 6C. Configuracoes (Remove abas Geral, Rede, Ferramentas + itens inuteis de Graficos, Audio, Controles e Sistema)
+          # 5C. Configuracoes (GameSettingsScreen.cpp)
           hide_tabs_safely("UI/GameSettingsScreen.cpp", ['"General"', '"Networking"', '"Tools"'])
           strip_safe_items("UI/GameSettingsScreen.cpp", [
-              # Graficos inuteis
               '"Display layout & effects"',
               '"Google Cardboard VR"',
               '"Cardboard"',
@@ -416,14 +396,12 @@ jobs:
               '"Deposterize"',
               '"Software rendering"',
               '"External display"',
-              # Audio inuteis
               '"Achievement sound volume"',
               '"UI sound"',
               '"UI volume"',
               '"UI sound theme"',
               '"Game preview volume"',
               '"Audio backend"',
-              # Controles inuteis na TV Box
               '"On-screen touch controls"',
               '"Edit touch control layout"',
               '"Gesture mapping"',
@@ -435,7 +413,6 @@ jobs:
               '"Mouse settings"',
               '"Use mouse control"',
               '"Keyboard control settings"',
-              # Sistema inuteis
               '"Check for new versions of PPSSPP"',
               '"Rewind snapshot interval"',
               '"Save screenshots in PNG format"',
@@ -448,7 +425,7 @@ jobs:
               '"Use system native keyboard"',
           ])
 
-          # 6D. Menu de Pausa (Limpo)
+          # 5D. Menu de Pausa (PauseScreen.cpp)
           strip_safe_items("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
