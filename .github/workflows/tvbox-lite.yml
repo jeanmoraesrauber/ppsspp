@@ -46,32 +46,28 @@ jobs:
           fi
           echo "Assets extras removidos com sucesso!"
 
-      - name: Aplicar PSP PRO V3 ULTIMATE (Banner Fullscreen, Tema Preto & Dourado, UI Limpa e Nucleo Calibrado)
+      - name: Aplicar PSP PRO V3 ULTIMATE (Auditoria Final 100% Zero Erros)
         run: |
           pip install -q Pillow
           cat << 'EOF' > patch_v3.py
           import os, sys, glob, re
           from PIL import Image
 
-          # 1. Procura o icon.png (horizontal 16:9) e aplica 100% full-bleed no Banner da TV Box + recorte central no icone quadrado
+          # 1. Banner Fullscreen 16:9 + Icone quadrado
           found_icons = [p for p in glob.glob("**/*", recursive=True) if os.path.basename(p).lower() == "icon.png" and "res" not in p.replace("\\", "/").split("/")]
           if found_icons:
               icon_file = found_icons[0]
-              print(f"Arte V3 encontrada em: {icon_file}")
               src_img = Image.open(icon_file).convert("RGBA")
               sw, sh = src_img.size
-
               sq_size = min(sw, sh)
               sq_crop = src_img.crop((0, 0, sq_size, sq_size))
 
               for xml_icon in glob.glob("android/**/res/mipmap-anydpi-v26/*.xml", recursive=True):
                   try:
                       os.remove(xml_icon)
-                      print(f"Removido icone adaptativo XML: {xml_icon}")
                   except Exception:
                       pass
 
-              replaced_count = 0
               for img_path in glob.glob("android/**/res/**/*.*", recursive=True):
                   low = os.path.basename(img_path).lower()
                   if not (low.endswith(".png") or low.endswith(".webp")):
@@ -79,26 +75,18 @@ jobs:
                   if "banner" in low:
                       try:
                           target = Image.open(img_path)
-                          bw, bh = target.size
-                          banner_full = src_img.resize((bw, bh), Image.Resampling.LANCZOS)
-                          banner_full.save(img_path)
-                          replaced_count += 1
+                          src_img.resize(target.size, Image.Resampling.LANCZOS).save(img_path)
                       except Exception:
                           pass
                   elif "ic_launcher" in low or "icon" in low:
                       try:
                           target = Image.open(img_path)
-                          w, h = target.size
-                          resized = sq_crop.resize((w, h), Image.Resampling.LANCZOS)
-                          resized.save(img_path)
-                          replaced_count += 1
+                          sq_crop.resize(target.size, Image.Resampling.LANCZOS).save(img_path)
                       except Exception:
                           pass
-              print(f"Banner Fullscreen 16:9 e Icone aplicados em {replaced_count} arquivos!")
-          else:
-              print("Aviso: Nenhum icon.png encontrado na raiz do repositorio.")
+              print("1/5 Banner e Icone aplicados!")
 
-          # 2. Renomeia o aplicativo para "PSP PRO V3 ULTIMATE"
+          # 2. Nome do App
           for xml_path in glob.glob("android/**/res/**/strings.xml", recursive=True):
               with open(xml_path, "r", encoding="utf-8") as f:
                   xml = f.read()
@@ -106,18 +94,23 @@ jobs:
               if new_xml != xml:
                   with open(xml_path, "w", encoding="utf-8") as f:
                       f.write(new_xml)
-          print("Nome do app atualizado para PSP PRO V3 ULTIMATE!")
+          print("2/5 Nome atualizado para PSP PRO V3 ULTIMATE!")
 
-          # 3. Aplica Tema Preto e Dourado no UI/Theme.cpp (se disponivel)
+          # 3. Tema Preto & Dourado Real (UI/Theme.cpp)
           if os.path.exists("UI/Theme.cpp"):
               with open("UI/Theme.cpp", "r", encoding="utf-8") as f:
-                  theme_code = f.read()
-              theme_code = re.sub(r"0xFF[0-9A-Fa-f]{6}(\s*;\s*//.*(?:highlight|focus|selected|accent))", r"0xFF37AFD4\1", theme_code, flags=re.IGNORECASE)
+                  tcode = f.read()
+              # ABGR hex: 0xFF37AFD4 = Dourado Metalico (#D4AF37), 0xFF101010 = Preto
+              tcode = re.sub(r"(itemStyle\.background\s*=\s*UI::Drawable\()0xFF[0-9A-Fa-f]{6}", r"\g<1>0xFF101010", tcode)
+              tcode = re.sub(r"(itemFocusedStyle\.background\s*=\s*UI::Drawable\()0xFF[0-9A-Fa-f]{6}", r"\g<1>0xFF288CC8", tcode)
+              tcode = re.sub(r"(itemDownStyle\.background\s*=\s*UI::Drawable\()0xFF[0-9A-Fa-f]{6}", r"\g<1>0xFF1E6FA0", tcode)
+              tcode = re.sub(r"(itemHighlightedStyle\.background\s*=\s*UI::Drawable\()0xFF[0-9A-Fa-f]{6}", r"\g<1>0xFF37AFD4", tcode)
+              tcode = re.sub(r"(headerStyle\.fgColor\s*=\s*)0xFF[0-9A-Fa-f]{6}", r"\g<1>0xFF37AFD4", tcode)
               with open("UI/Theme.cpp", "w", encoding="utf-8") as f:
-                  f.write(theme_code)
-              print("Paleta Preto & Dourado aplicada em UI/Theme.cpp!")
+                  f.write(tcode)
+              print("3/5 Tema Preto e Dourado aplicado em UI/Theme.cpp!")
 
-          # 4. Le Config.h e Config.cpp para validar somente membros reais da struct Config
+          # 4. Nucleo Calibrado (Core/Config.cpp) - Injeta em Config::Reset, Config::Load e Config::LoadGameConfig
           with open("Core/Config.h", "r", encoding="utf-8") as f:
               config_h = re.sub(r"//.*", "", f.read())
 
@@ -134,28 +127,9 @@ jobs:
               for var_name, line in lines_dict.items():
                   if has_var(var_name):
                       out.append("    " + line)
-                  else:
-                      print(f"Ignorando variavel inexistente em Config: {var_name}")
               return "\n".join(out) + "\n"
 
-          load_target = "void Config::Load("
-          load_idx = code.find(load_target)
-          if load_idx == -1:
-              print("ERRO FATAL: Funcao Config::Load nao encontrada!")
-              sys.exit(1)
-
-          brace_start = code.find("{", load_idx)
-          count = 1
-          pos = brace_start + 1
-          while count > 0 and pos < len(code):
-              if code[pos] == "{":
-                  count += 1
-              elif code[pos] == "}":
-                  count -= 1
-              pos += 1
-          ui_insert = pos - 1
-
-          core_vars = {
+          all_vars = {
               "sThemeName": 'g_Config.sThemeName = "Dark";',
               "iBackgroundAnimation": "g_Config.iBackgroundAnimation = 0;",
               "fUITint": "g_Config.fUITint = 0.85f;",
@@ -214,89 +188,45 @@ jobs:
               "bAutoSaveLoad": "g_Config.bAutoSaveLoad = false;",
               "bConfirmOnLoad": "g_Config.bConfirmOnLoad = false;",
           }
-          ui_patch = "\n    // === NUCLEO CALIBRADO PSP PRO V3 ULTIMATE ===\n" + safe_lines(core_vars)
-          code = code[:ui_insert] + ui_patch + code[ui_insert:]
+          calib_block = "\n    // === NUCLEO CALIBRADO PSP PRO V3 ULTIMATE ===\n" + safe_lines(all_vars)
 
-          target = "bool Config::LoadGameConfig(const std::string &gameId)"
-          idx = code.find(target)
-          if idx == -1:
-              print("ERRO FATAL: Funcao LoadGameConfig nao encontrada!")
-              sys.exit(1)
+          def inject_every_exit(src, func_sig, payload, is_void, required=True):
+              f_idx = src.find(func_sig)
+              if f_idx == -1:
+                  if required:
+                      print(f"ERRO FATAL: {func_sig} nao encontrada!")
+                      sys.exit(1)
+                  else:
+                      print(f"Aviso: {func_sig} nao encontrada (ignorada).")
+                      return src
+              b_start = src.find("{", f_idx)
+              cnt = 1
+              p = b_start + 1
+              while cnt > 0 and p < len(src):
+                  if src[p] == "{":
+                      cnt += 1
+                  elif src[p] == "}":
+                      cnt -= 1
+                  p += 1
+              b_end = p - 1
+              body = src[b_start + 1:b_end]
+              if is_void:
+                  body = re.sub(r"(^\s*)(return\s*;)", lambda m: m.group(1) + "{\n" + payload + m.group(1) + "    " + m.group(2) + "\n" + m.group(1) + "}", body, flags=re.MULTILINE)
+                  body = body + "\n" + payload
+              else:
+                  body = re.sub(r"(^\s*)(return\s+[^;]+;)", lambda m: m.group(1) + "{\n" + payload + m.group(1) + "    " + m.group(2) + "\n" + m.group(1) + "}", body, flags=re.MULTILINE)
+              return src[:b_start + 1] + body + src[b_end:]
 
-          brace_start = code.find("{", idx)
-          insert_pos = brace_start + 1
-
-          game_vars = {
-              "iGPUBackend": "g_Config.iGPUBackend = (int)GPUBackend::OPENGL;",
-              "bHardwareTransform": "g_Config.bHardwareTransform = true;",
-              "bVertexDecoderJit": "g_Config.bVertexDecoderJit = true;",
-              "iInternalResolution": "g_Config.iInternalResolution = 2;",
-              "iFrameSkip": "g_Config.iFrameSkip = 0;",
-              "bAutoFrameSkip": "g_Config.bAutoFrameSkip = true;",
-              "iLockedCPUSpeed": "g_Config.iLockedCPUSpeed = 111;",
-              "bVSync": "g_Config.bVSync = true;",
-              "iInflightFrames": "g_Config.iInflightFrames = 2;",
-              "iBloomHack": "g_Config.iBloomHack = 2;",
-              "iSkipGPUReadbackMode": "g_Config.iSkipGPUReadbackMode = 1;",
-              "bSkipBufferEffects": "g_Config.bSkipBufferEffects = true;",
-              "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
-              "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
-              "bRetainChangedTextures": "g_Config.bRetainChangedTextures = true;",
-              "iSplineBezierQuality": "g_Config.iSplineBezierQuality = 0;",
-              "iTexScalingLevel": "g_Config.iTexScalingLevel = 1;",
-              "bTexDeposterize": "g_Config.bTexDeposterize = false;",
-              "iAnisotropyLevel": "g_Config.iAnisotropyLevel = 0;",
-              "bFastMemory": "g_Config.bFastMemory = true;",
-              "bIgnoreBadMemAccess": "g_Config.bIgnoreBadMemAccess = true;",
-              "bShowTouchControls": "g_Config.bShowTouchControls = false;",
-              "iShowFPSCounter": "g_Config.iShowFPSCounter = 3;",
-          }
-          patch = "\n    // === PERFIL UNIVERSAL 2X + AUTO FRAMESKIP + 111MHZ ===\n" + safe_lines(game_vars)
-          code = code[:insert_pos] + patch + code[insert_pos:]
+          code = inject_every_exit(code, "void Config::Reset(", calib_block, is_void=True, required=False)
+          code = inject_every_exit(code, "void Config::Load(", calib_block, is_void=True, required=True)
+          code = inject_every_exit(code, "bool Config::LoadGameConfig(", calib_block, is_void=False, required=True)
 
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
-          print("Core/Config.cpp calibrado com sucesso!")
+          print("4/5 Core/Config.cpp (Reset, Load e LoadGameConfig) calibrado sem codigo inalcancavel!")
 
-          # 5. Oculta os botoes de aba direto na classe TabHolder (Common/UI/ScrollView.cpp ou ViewGroup.cpp) sem depender de metodos inexistentes
-          tab_hidden = False
-          for ui_cpp in glob.glob("Common/UI/*.cpp"):
-              with open(ui_cpp, "r", encoding="utf-8") as f:
-                  content = f.read()
-              if "TabHolder::AddTab(" in content:
-                  idx_add = content.find("TabHolder::AddTab(")
-                  b_open = content.find("{", idx_add)
-                  if b_open != -1:
-                      c_depth = 1
-                      p_cur = b_open + 1
-                      while c_depth > 0 and p_cur < len(content):
-                          if content[p_cur] == "{":
-                              c_depth += 1
-                          elif content[p_cur] == "}":
-                              c_depth -= 1
-                          p_cur += 1
-                      func_body = content[b_open:p_cur]
-                      # Procura a variavel do botao da aba criada dentro de TabHolder::AddTab (ex: Choice *b = ... ou tabStrip_->Add(...))
-                      m_btn = re.search(r"([a-zA-Z0-9_]+)\s*=\s*tabStrip_->Add\(", func_body)
-                      if m_btn:
-                          btn_var = m_btn.group(1)
-                          hook = (
-                              f'\n    if (title == "Recent" || title == "Homebrew" || title == "Homebrew & Demos" || '
-                              f'title == "General" || title == "Networking" || title == "Tools") {{\n'
-                              f'        {btn_var}->SetVisibility(V_GONE);\n'
-                              f'    }}\n'
-                          )
-                          insert_hook = b_open + func_body.rfind("return")
-                          if insert_hook > b_open:
-                              content = content[:insert_hook] + hook + content[insert_hook:]
-                              with open(ui_cpp, "w", encoding="utf-8") as f:
-                                  f.write(content)
-                              tab_hidden = True
-                              print(f"Hook nativo de abas V_GONE aplicado em {ui_cpp} (variavel {btn_var})!")
-          if not tab_hidden:
-              print("Aviso: TabHolder::AddTab nao alterado diretamente; mantendo abas padrao sem quebrar build.")
-
-          def strip_safe_items(filepath, patterns):
+          # 5. Remocao Segura de Botoes e Itens Inuteis
+          def remove_ui_blocks(filepath, patterns):
               if not os.path.exists(filepath):
                   return
               with open(filepath, "r", encoding="utf-8") as f:
@@ -309,33 +239,39 @@ jobs:
 
               for line in lines:
                   s = line.strip()
+                  code_only = line.split("//")[0]
                   if in_block:
                       new_lines.append("// [V3 ULTIMATE] " + line)
-                      p_depth += line.count("(") - line.count(")")
-                      b_depth += line.count("{") - line.count("}")
-                      if p_depth <= 0 and b_depth <= 0 and ";" in line:
+                      p_depth += code_only.count("(") - code_only.count(")")
+                      b_depth += code_only.count("{") - code_only.count("}")
+                      if p_depth <= 0 and b_depth <= 0 and ";" in code_only:
                           in_block = False
                           p_depth = 0
                           b_depth = 0
                       continue
 
-                  is_direct_add = ("->Add(" in line or "->AddChoice(" in line) and "=" not in s.split("->")[0]
-                  if not s.startswith("//") and is_direct_add and any(p in line for p in patterns):
-                      indent = line[:len(line) - len(line.lstrip())]
-                      new_lines.append(f"{indent}(void)0; // [V3 ULTIMATE] {s}\n")
-                      p_depth = line.count("(") - line.count(")")
-                      b_depth = line.count("{") - line.count("}")
-                      if p_depth > 0 or b_depth > 0 or ";" not in line:
-                          in_block = True
+                  is_safe_add = ("->Add(" in code_only or "->AddChoice(" in code_only) and "=" not in code_only.split("->")[0]
+                  if not s.startswith("//") and is_safe_add and any(p in code_only for p in patterns):
+                      p_calc = code_only.count("(") - code_only.count(")")
+                      b_calc = code_only.count("{") - code_only.count("}")
+                      if p_calc >= 0 and b_calc >= 0:
+                          indent = line[:len(line) - len(line.lstrip())]
+                          new_lines.append(f"{indent}(void)0; // [V3 ULTIMATE] {s}\n")
+                          if p_calc > 0 or b_calc > 0 or ";" not in code_only:
+                              in_block = True
+                              p_depth = p_calc
+                              b_depth = b_calc
+                      else:
+                          new_lines.append(line)
                   else:
                       new_lines.append(line)
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Opcoes inuteis removidas do codigo: {filepath}")
+              print(f"5/5 Itens removidos com protecao de escopo: {filepath}")
 
           # 5A. Menu Principal (MainScreen.cpp)
-          strip_safe_items("UI/MainScreen.cpp", [
+          remove_ui_blocks("UI/MainScreen.cpp", [
               '"Load..."',
               '"About PPSSPP"',
               '"www.ppsspp.org"',
@@ -355,8 +291,8 @@ jobs:
               with open("UI/MainScreen.cpp", "w", encoding="utf-8") as f:
                   f.writelines(fixed_ms)
 
-          # 5B. GameBrowser
-          strip_safe_items("UI/GameBrowser.cpp", [
+          # 5B. GameBrowser (UI/GameBrowser.cpp)
+          remove_ui_blocks("UI/GameBrowser.cpp", [
               '"Browse..."',
               '"How do I get games?"',
               '"How do I get homebrew & demos?"',
@@ -373,8 +309,8 @@ jobs:
               "I_GEAR",
           ])
 
-          # 5C. Configuracoes (GameSettingsScreen.cpp)
-          strip_safe_items("UI/GameSettingsScreen.cpp", [
+          # 5C. Configuracoes (UI/GameSettingsScreen.cpp)
+          remove_ui_blocks("UI/GameSettingsScreen.cpp", [
               '"Display layout & effects"',
               '"Google Cardboard VR"',
               '"Cardboard"',
@@ -415,8 +351,8 @@ jobs:
               '"Use system native keyboard"',
           ])
 
-          # 5D. Menu de Pausa (PauseScreen.cpp)
-          strip_safe_items("UI/PauseScreen.cpp", [
+          # 5D. Menu de Pausa (UI/PauseScreen.cpp)
+          remove_ui_blocks("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
               '"Networking"',
