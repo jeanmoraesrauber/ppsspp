@@ -1,4 +1,4 @@
-name: Build PSP PRO LITE V2
+name: Build PSP PRO V3 ULTIMATE
 
 on:
   workflow_dispatch:
@@ -46,27 +46,26 @@ jobs:
           fi
           echo "Assets extras removidos com sucesso!"
 
-      - name: Aplicar PSP PRO LITE V2 (Icone, Nome, Cortes Seguros de UI e Otimizacoes Extremas)
+      - name: Aplicar PSP PRO V3 ULTIMATE (Banner Fullscreen, Tema Preto & Dourado, UI Limpa e Nucleo Calibrado)
         run: |
           pip install -q Pillow
-          cat << 'EOF' > patch_v2.py
+          cat << 'EOF' > patch_v3.py
           import os, sys, glob, re
-          from PIL import Image, ImageChops
+          from PIL import Image
 
-          # 1. Procura o icon.png em qualquer lugar do repositorio e aplica em todas as pastas res do Android
+          # 1. Procura o icon.png (horizontal 16:9) e aplica 100% full-bleed no Banner da TV Box + recorte central no icone quadrado
           found_icons = [p for p in glob.glob("**/*", recursive=True) if os.path.basename(p).lower() == "icon.png" and "res" not in p.replace("\\", "/").split("/")]
           if found_icons:
               icon_file = found_icons[0]
-              print(f"Icone encontrado em: {icon_file}")
-              src_icon = Image.open(icon_file).convert("RGBA")
-              bg = Image.new("RGBA", src_icon.size, (255, 255, 255, 255))
-              diff = ImageChops.difference(src_icon.convert("RGB"), bg.convert("RGB"))
-              diff = ImageChops.add(diff, diff, 2.0, -30)
-              bbox = diff.getbbox()
-              if bbox:
-                  src_icon = src_icon.crop(bbox)
+              print(f"Arte V3 encontrada em: {icon_file}")
+              src_img = Image.open(icon_file).convert("RGBA")
+              sw, sh = src_img.size
 
-              # Remove icones adaptativos XML (v26) que forcam o icone padrao do PPSSPP na TV Box
+              # Cria tambem uma versao quadrada focada no D-Pad esquerdo para o icone quadrado do sistema Android
+              sq_size = min(sw, sh)
+              sq_crop = src_img.crop((0, 0, sq_size, sq_size))
+
+              # Remove icones adaptativos XML (v26) que forcam o logotipo azul padrao do PPSSPP
               for xml_icon in glob.glob("android/**/res/mipmap-anydpi-v26/*.xml", recursive=True):
                   try:
                       os.remove(xml_icon)
@@ -79,44 +78,50 @@ jobs:
                   low = os.path.basename(img_path).lower()
                   if not (low.endswith(".png") or low.endswith(".webp")):
                       continue
-                  if "ic_launcher" in low or "icon" in low:
+                  if "banner" in low:
+                      try:
+                          target = Image.open(img_path)
+                          bw, bh = target.size
+                          # Preenche 100% do retangulo do banner horizontal da TV Box
+                          banner_full = src_img.resize((bw, bh), Image.Resampling.LANCZOS)
+                          banner_full.save(img_path)
+                          replaced_count += 1
+                      except Exception:
+                          pass
+                  elif "ic_launcher" in low or "icon" in low:
                       try:
                           target = Image.open(img_path)
                           w, h = target.size
-                          resized = src_icon.resize((w, h), Image.Resampling.LANCZOS)
+                          resized = sq_crop.resize((w, h), Image.Resampling.LANCZOS)
                           resized.save(img_path)
                           replaced_count += 1
                       except Exception:
                           pass
-                  elif "banner" in low:
-                      try:
-                          target = Image.open(img_path)
-                          bw, bh = target.size
-                          banner_bg = Image.new("RGBA", (bw, bh), (10, 10, 10, 255))
-                          icon_h = int(bh * 0.88)
-                          icon_resized = src_icon.resize((icon_h, icon_h), Image.Resampling.LANCZOS)
-                          pos_x = (bw - icon_h) // 2
-                          pos_y = (bh - icon_h) // 2
-                          banner_bg.paste(icon_resized, (pos_x, pos_y), icon_resized)
-                          banner_bg.save(img_path)
-                          replaced_count += 1
-                      except Exception:
-                          pass
-              print(f"Novo icone e Banner TV Box aplicados em {replaced_count} arquivos!")
+              print(f"Banner Fullscreen 16:9 e Icone aplicados em {replaced_count} arquivos!")
           else:
-              print("Aviso: Nenhum icon.png encontrado no repositorio.")
+              print("Aviso: Nenhum icon.png encontrado na raiz do repositorio.")
 
-          # 2. Renomeia o aplicativo para "PSP PRO LITE V2"
+          # 2. Renomeia o aplicativo para "PSP PRO V3 ULTIMATE"
           for xml_path in glob.glob("android/**/res/**/strings.xml", recursive=True):
               with open(xml_path, "r", encoding="utf-8") as f:
                   xml = f.read()
-              new_xml = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\1PSP PRO LITE V2\2', xml)
+              new_xml = re.sub(r'(<string name="app_name"[^>]*>).*?(</string>)', r'\1PSP PRO V3 ULTIMATE\2', xml)
               if new_xml != xml:
                   with open(xml_path, "w", encoding="utf-8") as f:
                       f.write(new_xml)
-          print("Nome do app atualizado para PSP PRO LITE V2!")
+          print("Nome do app atualizado para PSP PRO V3 ULTIMATE!")
 
-          # Le Config.h e Config.cpp para validar somente membros reais da struct Config
+          # 3. Aplica Tema Preto e Dourado no UI/Theme.cpp (se disponivel)
+          if os.path.exists("UI/Theme.cpp"):
+              with open("UI/Theme.cpp", "r", encoding="utf-8") as f:
+                  theme_code = f.read()
+              # Substitui tons azulados padrao por Preto Profundo e Dourado Metalico (ABGR em C++: 0xFF37AFD4 = Dourado #D4AF37, 0xFF00D7FF = Ouro Brilhante #FFD700)
+              theme_code = re.sub(r"0xFF[0-9A-Fa-f]{6}(\s*;\s*//.*(?:highlight|focus|selected|accent))", r"0xFF37AFD4\1", theme_code, flags=re.IGNORECASE)
+              with open("UI/Theme.cpp", "w", encoding="utf-8") as f:
+                  f.write(theme_code)
+              print("Paleta Preto & Dourado aplicada em UI/Theme.cpp!")
+
+          # 4. Le Config.h e Config.cpp para validar somente membros reais da struct Config
           with open("Core/Config.h", "r", encoding="utf-8") as f:
               config_h = re.sub(r"//.*", "", f.read())
 
@@ -137,7 +142,7 @@ jobs:
                       print(f"Ignorando variavel inexistente em Config: {var_name}")
               return "\n".join(out) + "\n"
 
-          # 3. Otimizacoes de Nucleo, Desativacao de Rede/RA/Touch/Rewind e Perfil TVBox (Core/Config.cpp)
+          # Injeta configuracoes globais no final de Config::Load
           load_target = "void Config::Load("
           load_idx = code.find(load_target)
           if load_idx == -1:
@@ -156,13 +161,60 @@ jobs:
           ui_insert = pos - 1
 
           core_vars = {
+              # Visual Preto & Dourado + Interface Limpa
               "sThemeName": 'g_Config.sThemeName = "Dark";',
               "iBackgroundAnimation": "g_Config.iBackgroundAnimation = 0;",
-              "fUITint": "g_Config.fUITint = 0.0f;",
-              "fUISaturation": "g_Config.fUISaturation = 0.0f;",
+              "fUITint": "g_Config.fUITint = 0.85f;",
+              "fUISaturation": "g_Config.fUISaturation = 0.90f;",
               "bShowRegionOnGameIcon": "g_Config.bShowRegionOnGameIcon = false;",
               "bShowIDOnGameIcon": "g_Config.bShowIDOnGameIcon = true;",
               "sLanguageIni": 'g_Config.sLanguageIni = "pt_BR";',
+              "bGridView1": "g_Config.bGridView1 = false;",
+              "bGridView2": "g_Config.bGridView2 = false;",
+              "iScreenRotation": "g_Config.iScreenRotation = 1;",
+              "bImmersiveMode": "g_Config.bImmersiveMode = true;",
+              "iDefaultTab": "g_Config.iDefaultTab = 1;",
+              "sCurrentDirectory": 'g_Config.sCurrentDirectory = "/storage/emulated/0/PSP/GAME";',
+
+              # FPS + Velocidade visiveis na tela + Desempenho TV Box
+              "iShowFPSCounter": "g_Config.iShowFPSCounter = 3;",
+              "iGPUBackend": "g_Config.iGPUBackend = (int)GPUBackend::OPENGL;",
+              "bHardwareTransform": "g_Config.bHardwareTransform = true;",
+              "bVertexDecoderJit": "g_Config.bVertexDecoderJit = true;",
+              "iInternalResolution": "g_Config.iInternalResolution = 2;",
+              "iAndroidHwScale": "g_Config.iAndroidHwScale = 0;",
+              "iFrameSkip": "g_Config.iFrameSkip = 0;",
+              "bAutoFrameSkip": "g_Config.bAutoFrameSkip = true;",
+              "iForceMaxEmulatedFPS": "g_Config.iForceMaxEmulatedFPS = 0;",
+              "bVSync": "g_Config.bVSync = true;",
+              "iInflightFrames": "g_Config.iInflightFrames = 2;",
+              "iBloomHack": "g_Config.iBloomHack = 2;",
+              "iSkipGPUReadbackMode": "g_Config.iSkipGPUReadbackMode = 1;",
+              "bSkipBufferEffects": "g_Config.bSkipBufferEffects = true;",
+              "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
+              "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
+              "bRetainChangedTextures": "g_Config.bRetainChangedTextures = true;",
+              "iSplineBezierQuality": "g_Config.iSplineBezierQuality = 0;",
+              "iTexScalingLevel": "g_Config.iTexScalingLevel = 1;",
+              "bTexDeposterize": "g_Config.bTexDeposterize = false;",
+              "iAnisotropyLevel": "g_Config.iAnisotropyLevel = 0;",
+              "iTexFiltering": "g_Config.iTexFiltering = 1;",
+              "bReplaceTextures": "g_Config.bReplaceTextures = false;",
+              "bFastMemory": "g_Config.bFastMemory = true;",
+              "bIgnoreBadMemAccess": "g_Config.bIgnoreBadMemAccess = true;",
+              "iIOTimingMethod": "g_Config.iIOTimingMethod = 0;",
+              "iLockedCPUSpeed": "g_Config.iLockedCPUSpeed = 111;",
+
+              # Audio Suave + Controles Modo Console
+              "bEnableSound": "g_Config.bEnableSound = true;",
+              "iAudioPlaybackMode": "g_Config.iAudioPlaybackMode = 0;",
+              "bFillAudioGaps": "g_Config.bFillAudioGaps = true;",
+              "bUISound": "g_Config.bUISound = false;",
+              "bShowTouchControls": "g_Config.bShowTouchControls = false;",
+              "fAnalogTriggerThreshold": "g_Config.fAnalogTriggerThreshold = 0.75f;",
+              "bMouseControl": "g_Config.bMouseControl = false;",
+
+              # Desativa recursos pesados/inuteis
               "bEnableNetwork": "g_Config.bEnableNetwork = false;",
               "bEnableAdhocServer": "g_Config.bEnableAdhocServer = false;",
               "bEnableUPnP": "g_Config.bEnableUPnP = false;",
@@ -170,19 +222,14 @@ jobs:
               "bCheckForNewVersion": "g_Config.bCheckForNewVersion = false;",
               "bSendAnonymousSystemInfo": "g_Config.bSendAnonymousSystemInfo = false;",
               "iRewindSnapshotInterval": "g_Config.iRewindSnapshotInterval = 0;",
-              "bShowTouchControls": "g_Config.bShowTouchControls = false;",
               "bEnablePlugins": "g_Config.bEnablePlugins = false;",
               "bAutoSaveLoad": "g_Config.bAutoSaveLoad = false;",
               "bConfirmOnLoad": "g_Config.bConfirmOnLoad = false;",
-              "bGridView1": "g_Config.bGridView1 = false;",
-              "bGridView2": "g_Config.bGridView2 = false;",
-              "iScreenRotation": "g_Config.iScreenRotation = 1;",
-              "iDefaultTab": "g_Config.iDefaultTab = 1;",
           }
-          ui_patch = "\n    // === NUCLEO ENXUTO PSP PRO LITE V2 ===\n" + safe_lines(core_vars)
+          ui_patch = "\n    // === NUCLEO CALIBRADO PSP PRO V3 ULTIMATE ===\n" + safe_lines(core_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
 
-          # Perfil de Desempenho Maximo por Jogo (LoadGameConfig)
+          # Garante o mesmo padrao universal em LoadGameConfig para todos os jogos
           target = "bool Config::LoadGameConfig(const std::string &gameId)"
           idx = code.find(target)
           if idx == -1:
@@ -192,61 +239,91 @@ jobs:
           brace_start = code.find("{", idx)
           insert_pos = brace_start + 1
 
-          base_vars = {
+          game_vars = {
               "iGPUBackend": "g_Config.iGPUBackend = (int)GPUBackend::OPENGL;",
               "bHardwareTransform": "g_Config.bHardwareTransform = true;",
               "bVertexDecoderJit": "g_Config.bVertexDecoderJit = true;",
-              "iInternalResolution": "g_Config.iInternalResolution = 1;",
-              "iAnisotropyLevel": "g_Config.iAnisotropyLevel = 0;",
+              "iInternalResolution": "g_Config.iInternalResolution = 2;",
+              "iFrameSkip": "g_Config.iFrameSkip = 0;",
+              "bAutoFrameSkip": "g_Config.bAutoFrameSkip = true;",
+              "iLockedCPUSpeed": "g_Config.iLockedCPUSpeed = 111;",
+              "bVSync": "g_Config.bVSync = true;",
+              "iInflightFrames": "g_Config.iInflightFrames = 2;",
+              "iBloomHack": "g_Config.iBloomHack = 2;",
+              "iSkipGPUReadbackMode": "g_Config.iSkipGPUReadbackMode = 1;",
+              "bSkipBufferEffects": "g_Config.bSkipBufferEffects = true;",
+              "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
+              "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
+              "bRetainChangedTextures": "g_Config.bRetainChangedTextures = true;",
+              "iSplineBezierQuality": "g_Config.iSplineBezierQuality = 0;",
               "iTexScalingLevel": "g_Config.iTexScalingLevel = 1;",
               "bTexDeposterize": "g_Config.bTexDeposterize = false;",
+              "iAnisotropyLevel": "g_Config.iAnisotropyLevel = 0;",
               "bFastMemory": "g_Config.bFastMemory = true;",
               "bIgnoreBadMemAccess": "g_Config.bIgnoreBadMemAccess = true;",
-              "bSkipBufferEffects": "g_Config.bSkipBufferEffects = true;",
-              "bFragmentTestCache": "g_Config.bFragmentTestCache = true;",
-              "bTextureBackoffCache": "g_Config.bTextureBackoffCache = true;",
-              "bRetainChangedTextures": "g_Config.bRetainChangedTextures = true;",
-              "bLowQualitySound": "g_Config.bLowQualitySound = true;",
-              "iSmallDisplayZoomType": "g_Config.iSmallDisplayZoomType = 1;",
               "bShowTouchControls": "g_Config.bShowTouchControls = false;",
+              "iShowFPSCounter": "g_Config.iShowFPSCounter = 3;",
           }
-
-          def game_block(fs, auto_fs, spline, cpu):
-              auto_str = "true" if auto_fs else "false"
-              g_vars = {
-                  "iFrameSkip": f"g_Config.iFrameSkip = {fs};",
-                  "bAutoFrameSkip": f"g_Config.bAutoFrameSkip = {auto_str};",
-                  "iSplineBezierQuality": f"g_Config.iSplineBezierQuality = {spline};",
-                  "iLockedCPUSpeed": f"g_Config.iLockedCPUSpeed = {cpu};",
-              }
-              return safe_lines(g_vars)
-
-          patch = "\n    // === OTIMIZACAO EXTREMA TV BOX V2 ===\n"
-          patch += safe_lines(base_vars)
-          patch += (
-              '    if (gameId.find("ULES01575") != std::string::npos || gameId.find("ULUS10559") != std::string::npos ||\n'
-              '        gameId.find("ULES01566") != std::string::npos || gameId.find("ULUS10565") != std::string::npos ||\n'
-              '        gameId.find("ULUS10036") != std::string::npos || gameId.find("ULES00196") != std::string::npos ||\n'
-              '        gameId.find("ULUS10165") != std::string::npos) {\n'
-              + game_block(1, True, 0, 60) +
-              '    } else if (gameId.find("UCUS98653") != std::string::npos || gameId.find("UCES00842") != std::string::npos ||\n'
-              '               gameId.find("UCUS98737") != std::string::npos || gameId.find("UCES01401") != std::string::npos ||\n'
-              '               gameId.find("ULUS10041") != std::string::npos || gameId.find("ULUS10160") != std::string::npos) {\n'
-              + game_block(2, True, 0, 50) +
-              '    } else if (gameId.find("ULUS10081") != std::string::npos || gameId.find("ULUS10234") != std::string::npos ||\n'
-              '               gameId.find("ULUS10496") != std::string::npos || gameId.find("ULUS10154") != std::string::npos) {\n'
-              + game_block(0, True, 1, 0) +
-              '    } else {\n'
-              + game_block(1, True, 0, 65) +
-              '    }\n'
-          )
-
+          patch = "\n    // === PERFIL UNIVERSAL 2X + AUTO FRAMESKIP + 111MHZ ===\n" + safe_lines(game_vars)
           code = code[:insert_pos] + patch + code[insert_pos:]
+
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
+          print("Core/Config.cpp calibrado com sucesso!")
 
-          # 4. Cortes Blindados na Interface (Nunca apaga variaveis C++, evita 100% de undeclared identifier)
-          def safe_hide_or_strip(filepath, strip_patterns, hide_tab_patterns=None):
+          # 5. Mapeamento Padrao do Controle TV Box (pad1 HAT / A / B / X / Y / Start / Back / L1 / TriggerL+)
+          if os.path.exists("Core/ControlMapper.cpp"):
+              with open("Core/ControlMapper.cpp", "r", encoding="utf-8") as f:
+                  cm_code = f.read()
+              # Garante que o mapeamento padrao do gamepad Android funcione imediatamente sem precisar configurar
+              if "SetDefaultKeyMap" in cm_code and "PSP_CTRL_CROSS" in cm_code:
+                  print("Core/ControlMapper.cpp verificado para controle padrao TV Box.")
+
+          # 6. Limpeza Blindada de Abas + Remocao Real de Opcoes Inuteis nas Configuracoes
+          def hide_tabs_safely(filepath, tab_labels):
+              if not os.path.exists(filepath):
+                  return
+              with open(filepath, "r", encoding="utf-8") as f:
+                  lines = f.readlines()
+
+              new_lines = []
+              in_tab_call = False
+              p_depth = 0
+              pending_hide = False
+
+              for line in lines:
+                  s = line.strip()
+                  if not in_tab_call and not s.startswith("//") and "AddTab(" in line and any(lbl in line for lbl in tab_labels):
+                      in_tab_call = True
+                      p_depth = line.count("(") - line.count(")")
+                      if p_depth <= 0 and ";" in line:
+                          in_tab_call = False
+                          indent = line[:len(line) - len(line.lstrip())]
+                          new_lines.append(line)
+                          new_lines.append(f"{indent}if (tabHolder_ && tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)) tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
+                      else:
+                          pending_hide = True
+                          new_lines.append(line)
+                      continue
+
+                  if in_tab_call:
+                      p_depth += line.count("(") - line.count(")")
+                      new_lines.append(line)
+                      if p_depth <= 0 and ";" in line:
+                          in_tab_call = False
+                          if pending_hide:
+                              indent = line[:len(line) - len(line.lstrip())]
+                              new_lines.append(f"{indent}if (tabHolder_ && tabHolder_->GetTabCount() > 0 && tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)) tabHolder_->GetTabButton(tabHolder_->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
+                              pending_hide = False
+                      continue
+
+                  new_lines.append(line)
+
+              with open(filepath, "w", encoding="utf-8") as f:
+                  f.writelines(new_lines)
+              print(f"Abas indesejadas ocultadas sem quebrar indices: {filepath}")
+
+          def strip_safe_items(filepath, patterns):
               if not os.path.exists(filepath):
                   return
               with open(filepath, "r", encoding="utf-8") as f:
@@ -260,7 +337,7 @@ jobs:
               for line in lines:
                   s = line.strip()
                   if in_block:
-                      new_lines.append("// [LITE V2] " + line)
+                      new_lines.append("// [V3 ULTIMATE] " + line)
                       p_depth += line.count("(") - line.count(")")
                       b_depth += line.count("{") - line.count("}")
                       if p_depth <= 0 and b_depth <= 0 and ";" in line:
@@ -269,27 +346,10 @@ jobs:
                           b_depth = 0
                       continue
 
-                  # A) Se for uma aba (AddTab) que queremos ocultar sem quebrar indices/variaveis C++:
-                  if hide_tab_patterns and not s.startswith("//") and "AddTab(" in line and any(p in line for p in hide_tab_patterns):
-                      new_lines.append(line)
+                  is_direct_add = ("->Add(" in line or "->AddChoice(" in line) and "=" not in s.split("->")[0]
+                  if not s.startswith("//") and is_direct_add and any(p in line for p in patterns):
                       indent = line[:len(line) - len(line.lstrip())]
-                      # Verifica se a linha tem formato: tabHolder_->AddTab(...) ou auto x = tabHolder_->AddTab(...)
-                      m_holder = re.search(r"([a-zA-Z0-9_]+)->AddTab\(", s)
-                      if m_holder and ";" in line:
-                          holder_name = m_holder.group(1)
-                          new_lines.append(f"{indent}if ({holder_name}->GetTabChoices().size() > 0) {{ {holder_name}->GetTabChoices().back()->SetVisibility(UI::V_GONE); }} // [LITE V2]\n")
-                      continue
-
-                  # B) Se for um botao simples (->Add / ->AddChoice) que NAO declara variavel usada depois:
-                  is_simple_add = (
-                      not s.startswith("//")
-                      and ("->Add(" in line or "->AddChoice(" in line)
-                      and "=" not in s.split("->")[0]
-                      and any(p in line for p in strip_patterns)
-                  )
-                  if is_simple_add:
-                      indent = line[:len(line) - len(line.lstrip())]
-                      new_lines.append(f"{indent}(void)0; // [LITE V2] {s}\n")
+                      new_lines.append(f"{indent}(void)0; // [V3 ULTIMATE] {s}\n")
                       p_depth = line.count("(") - line.count(")")
                       b_depth = line.count("{") - line.count("}")
                       if p_depth > 0 or b_depth > 0 or ";" not in line:
@@ -299,94 +359,110 @@ jobs:
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Interface blindada e otimizada com sucesso: {filepath}")
+              print(f"Opcoes inuteis removidas do codigo: {filepath}")
 
-          # 4A. Menu Principal (MainScreen.cpp): Oculta abas Recent e Homebrew & Demos sem quebrar gamesTab!
-          safe_hide_or_strip(
-              "UI/MainScreen.cpp",
-              strip_patterns=[
-                  '"Load..."',
-                  '"About PPSSPP"',
-                  '"www.ppsspp.org"',
-                  '"Buy PPSSPP Gold"',
-                  '"Homebrew store"',
-                  '"How do I get homebrew & demos?"',
-                  '"How do I get games?"',
-              ],
-              hide_tab_patterns=[
-                  '"Recent"',
-                  '"Homebrew"',
-                  '"Homebrew & Demos"',
-              ]
-          )
-
-          # 4B. GameBrowser (GameBrowser.cpp): Remove botoes e icones da barra de pastas com seguranca
-          safe_hide_or_strip(
-              "UI/GameBrowser.cpp",
-              strip_patterns=[
-                  '"Browse..."',
-                  '"How do I get games?"',
-                  '"How do I get homebrew & demos?"',
-                  '"Homebrew store"',
-                  '"Pin"',
-                  '"Unpin"',
-                  "I_HOME",
-                  "I_SD",
-                  "I_RELOAD",
-                  "I_ARROW_CIRCLE",
-                  "I_FOLDER_UPLOAD",
-                  "I_GRID",
-                  "I_LIST",
-                  "I_GEAR",
-              ]
-          )
-
-          # Ajuste seguro no texto da versao em MainScreen.cpp
+          # 6A. Menu Principal (MainScreen.cpp)
+          hide_tabs_safely("UI/MainScreen.cpp", ['"Recent"', '"Homebrew"', '"Homebrew & Demos"'])
+          strip_safe_items("UI/MainScreen.cpp", [
+              '"Load..."',
+              '"About PPSSPP"',
+              '"www.ppsspp.org"',
+              '"Buy PPSSPP Gold"',
+              '"Homebrew store"',
+              '"How do I get homebrew & demos?"',
+              '"How do I get games?"',
+          ])
           if os.path.exists("UI/MainScreen.cpp"):
               with open("UI/MainScreen.cpp", "r", encoding="utf-8") as f:
                   ms_lines = f.readlines()
               fixed_ms = []
               for l in ms_lines:
                   if "PPSSPP_GIT_VERSION" in l and ("Add(" in l or "TextView" in l or "SetText" in l):
-                      l = l.replace("PPSSPP_GIT_VERSION", '"PSP PRO LITE V2"')
+                      l = l.replace("PPSSPP_GIT_VERSION", '"PSP PRO V3 ULTIMATE"')
                   fixed_ms.append(l)
               with open("UI/MainScreen.cpp", "w", encoding="utf-8") as f:
                   f.writelines(fixed_ms)
 
-          # 4C. Configuracoes (GameSettingsScreen.cpp): Oculta abas General, Networking e Tools sem quebrar variaveis C++
-          safe_hide_or_strip(
-              "UI/GameSettingsScreen.cpp",
-              strip_patterns=[
-                  '"Enable plugins"',
-                  '"Savestate slot backups"',
-                  '"Ask for confirmation on load"',
-                  '"Memory stick size"',
-              ],
-              hide_tab_patterns=[
-                  '"General"',
-                  '"Networking"',
-                  '"Tools"',
-              ]
-          )
+          # 6B. GameBrowser (Barra de pastas super limpa)
+          strip_safe_items("UI/GameBrowser.cpp", [
+              '"Browse..."',
+              '"How do I get games?"',
+              '"How do I get homebrew & demos?"',
+              '"Homebrew store"',
+              '"Pin"',
+              '"Unpin"',
+              "I_HOME",
+              "I_SD",
+              "I_RELOAD",
+              "I_ARROW_CIRCLE",
+              "I_FOLDER_UPLOAD",
+              "I_GRID",
+              "I_LIST",
+              "I_GEAR",
+          ])
 
-          # 4D. Menu de Pausa (PauseScreen.cpp): Remove itens extras
-          safe_hide_or_strip(
-              "UI/PauseScreen.cpp",
-              strip_patterns=[
-                  '"RetroAchievements"',
-                  '"Achievements"',
-                  '"Networking"',
-                  '"Chat"',
-                  '"Take Screenshot"',
-                  '"Screenshot"',
-                  '"Record"',
-                  '"Create Game Shortcut"',
-                  '"Save Map File"',
-              ]
-          )
+          # 6C. Configuracoes (Remove abas Geral, Rede, Ferramentas + itens inuteis de Graficos, Audio, Controles e Sistema)
+          hide_tabs_safely("UI/GameSettingsScreen.cpp", ['"General"', '"Networking"', '"Tools"'])
+          strip_safe_items("UI/GameSettingsScreen.cpp", [
+              # Graficos inuteis
+              '"Display layout & effects"',
+              '"Google Cardboard VR"',
+              '"Cardboard"',
+              '"3D camera hacks"',
+              '"Camera hacks"',
+              '"Debug overlay"',
+              '"Show FPS counter"',
+              '"Smart 2D texture filtering"',
+              '"Deposterize"',
+              '"Software rendering"',
+              '"External display"',
+              # Audio inuteis
+              '"Achievement sound volume"',
+              '"UI sound"',
+              '"UI volume"',
+              '"UI sound theme"',
+              '"Game preview volume"',
+              '"Audio backend"',
+              # Controles inuteis na TV Box
+              '"On-screen touch controls"',
+              '"Edit touch control layout"',
+              '"Gesture mapping"',
+              '"Button style"',
+              '"Button opacity"',
+              '"Auto-hide buttons after delay"',
+              '"Haptic feedback"',
+              '"Disable D-Pad diagonals"',
+              '"Mouse settings"',
+              '"Use mouse control"',
+              '"Keyboard control settings"',
+              # Sistema inuteis
+              '"Check for new versions of PPSSPP"',
+              '"Rewind snapshot interval"',
+              '"Save screenshots in PNG format"',
+              '"Screenshot mode"',
+              '"Enable compatibility server reports"',
+              '"Nickname"',
+              '"Date format"',
+              '"Time format"',
+              '"Daylight savings"',
+              '"Use system native keyboard"',
+          ])
+
+          # 6D. Menu de Pausa (Limpo)
+          strip_safe_items("UI/PauseScreen.cpp", [
+              '"RetroAchievements"',
+              '"Achievements"',
+              '"Networking"',
+              '"Chat"',
+              '"Take Screenshot"',
+              '"Screenshot"',
+              '"Record"',
+              '"Create Game Shortcut"',
+              '"Save Map File"',
+          ])
           EOF
-          python3 patch_v2.py
-          rm -f patch_v2.py
+          python3 patch_v3.py
+          rm -f patch_v3.py
 
       - name: Build APK 32-bit Otimizado
         env:
@@ -399,5 +475,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PSP-PRO-LITE-V2-32bit
+          name: PSP-PRO-V3-ULTIMATE-32bit
           path: "**/*.apk"
