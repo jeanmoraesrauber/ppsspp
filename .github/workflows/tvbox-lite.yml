@@ -258,51 +258,43 @@ jobs:
               f.write(code)
           print("Core/Config.cpp calibrado com sucesso!")
 
-          # 5. Oculta abas indesejadas detectando automaticamente o nome real do ponteiro (tabHolder_ ou tabHolder)
-          def hide_tabs_safely(filepath, tab_labels):
-              if not os.path.exists(filepath):
-                  return
-              with open(filepath, "r", encoding="utf-8") as f:
-                  lines = f.readlines()
-
-              new_lines = []
-              in_tab_call = False
-              p_depth = 0
-              pending_holder = None
-
-              for line in lines:
-                  s = line.strip()
-                  if not in_tab_call and not s.startswith("//") and "AddTab(" in line and any(lbl in line for lbl in tab_labels):
-                      m_holder = re.search(r"([a-zA-Z0-9_]+)\s*->\s*AddTab\s*\(", line)
-                      holder_name = m_holder.group(1) if m_holder else None
-                      in_tab_call = True
-                      p_depth = line.count("(") - line.count(")")
-                      new_lines.append(line)
-                      if p_depth <= 0 and ";" in line:
-                          in_tab_call = False
-                          if holder_name:
-                              indent = line[:len(line) - len(line.lstrip())]
-                              new_lines.append(f"{indent}if ({holder_name} && {holder_name}->GetTabCount() > 0 && {holder_name}->GetTabButton({holder_name}->GetTabCount() - 1)) {holder_name}->GetTabButton({holder_name}->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
-                      else:
-                          pending_holder = holder_name
-                      continue
-
-                  if in_tab_call:
-                      p_depth += line.count("(") - line.count(")")
-                      new_lines.append(line)
-                      if p_depth <= 0 and ";" in line:
-                          in_tab_call = False
-                          if pending_holder:
-                              indent = line[:len(line) - len(line.lstrip())]
-                              new_lines.append(f"{indent}if ({pending_holder} && {pending_holder}->GetTabCount() > 0 && {pending_holder}->GetTabButton({pending_holder}->GetTabCount() - 1)) {pending_holder}->GetTabButton({pending_holder}->GetTabCount() - 1)->SetVisibility(UI::V_GONE); // [V3 ULTIMATE]\n")
-                              pending_holder = None
-                      continue
-
-                  new_lines.append(line)
-
-              with open(filepath, "w", encoding="utf-8") as f:
-                  f.writelines(new_lines)
-              print(f"Abas ocultadas com deteccao automatica de ponteiro: {filepath}")
+          # 5. Oculta os botoes de aba direto na classe TabHolder (Common/UI/ScrollView.cpp ou ViewGroup.cpp) sem depender de metodos inexistentes
+          tab_hidden = False
+          for ui_cpp in glob.glob("Common/UI/*.cpp"):
+              with open(ui_cpp, "r", encoding="utf-8") as f:
+                  content = f.read()
+              if "TabHolder::AddTab(" in content:
+                  idx_add = content.find("TabHolder::AddTab(")
+                  b_open = content.find("{", idx_add)
+                  if b_open != -1:
+                      c_depth = 1
+                      p_cur = b_open + 1
+                      while c_depth > 0 and p_cur < len(content):
+                          if content[p_cur] == "{":
+                              c_depth += 1
+                          elif content[p_cur] == "}":
+                              c_depth -= 1
+                          p_cur += 1
+                      func_body = content[b_open:p_cur]
+                      # Procura a variavel do botao da aba criada dentro de TabHolder::AddTab (ex: Choice *b = ... ou tabStrip_->Add(...))
+                      m_btn = re.search(r"([a-zA-Z0-9_]+)\s*=\s*tabStrip_->Add\(", func_body)
+                      if m_btn:
+                          btn_var = m_btn.group(1)
+                          hook = (
+                              f'\n    if (title == "Recent" || title == "Homebrew" || title == "Homebrew & Demos" || '
+                              f'title == "General" || title == "Networking" || title == "Tools") {{\n'
+                              f'        {btn_var}->SetVisibility(V_GONE);\n'
+                              f'    }}\n'
+                          )
+                          insert_hook = b_open + func_body.rfind("return")
+                          if insert_hook > b_open:
+                              content = content[:insert_hook] + hook + content[insert_hook:]
+                              with open(ui_cpp, "w", encoding="utf-8") as f:
+                                  f.write(content)
+                              tab_hidden = True
+                              print(f"Hook nativo de abas V_GONE aplicado em {ui_cpp} (variavel {btn_var})!")
+          if not tab_hidden:
+              print("Aviso: TabHolder::AddTab nao alterado diretamente; mantendo abas padrao sem quebrar build.")
 
           def strip_safe_items(filepath, patterns):
               if not os.path.exists(filepath):
@@ -343,7 +335,6 @@ jobs:
               print(f"Opcoes inuteis removidas do codigo: {filepath}")
 
           # 5A. Menu Principal (MainScreen.cpp)
-          hide_tabs_safely("UI/MainScreen.cpp", ['"Recent"', '"Homebrew"', '"Homebrew & Demos"'])
           strip_safe_items("UI/MainScreen.cpp", [
               '"Load..."',
               '"About PPSSPP"',
@@ -383,7 +374,6 @@ jobs:
           ])
 
           # 5C. Configuracoes (GameSettingsScreen.cpp)
-          hide_tabs_safely("UI/GameSettingsScreen.cpp", ['"General"', '"Networking"', '"Tools"'])
           strip_safe_items("UI/GameSettingsScreen.cpp", [
               '"Display layout & effects"',
               '"Google Cardboard VR"',
