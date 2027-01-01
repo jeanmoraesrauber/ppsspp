@@ -46,7 +46,7 @@ jobs:
           fi
           echo "Assets extras removidos com sucesso!"
 
-      - name: Aplicar PSP PRO LITE V2 (Icone, Nome, Cortes de UI e Otimizacoes Extremas)
+      - name: Aplicar PSP PRO LITE V2 (Icone, Nome, Cortes Reais de UI e Otimizacoes Extremas)
         run: |
           pip install -q Pillow
           cat << 'EOF' > patch_v2.py
@@ -66,7 +66,7 @@ jobs:
               if bbox:
                   src_icon = src_icon.crop(bbox)
 
-              # Remove icones adaptativos XML (v26) que forcam o icone padrao do PPSSPP no Android novo / TV Box
+              # Remove icones adaptativos XML (v26) que forcam o icone padrao do PPSSPP na TV Box
               for xml_icon in glob.glob("android/**/res/mipmap-anydpi-v26/*.xml", recursive=True):
                   try:
                       os.remove(xml_icon)
@@ -177,7 +177,7 @@ jobs:
               "bGridView1": "g_Config.bGridView1 = false;",
               "bGridView2": "g_Config.bGridView2 = false;",
               "iScreenRotation": "g_Config.iScreenRotation = 1;",
-              "iDefaultTab": "g_Config.iDefaultTab = 1;",
+              "iDefaultTab": "g_Config.iDefaultTab = 0;",
           }
           ui_patch = "\n    // === NUCLEO ENXUTO PSP PRO LITE V2 ===\n" + safe_lines(core_vars)
           code = code[:ui_insert] + ui_patch + code[ui_insert:]
@@ -245,74 +245,73 @@ jobs:
           with open("Core/Config.cpp", "w", encoding="utf-8") as f:
               f.write(code)
 
-          # 4. Cortes Cirurgicos Seguros na Interface (Menu Ultra Minimalista)
-          def comment_ui_calls(filepath, patterns, var_prefixes=None):
+          # 4. Cortes Cirurgicos Reais na Interface (Menu Principal + GameBrowser + Configuracoes)
+          def strip_ui_statements(filepath, patterns, extra_var_names=None):
               if not os.path.exists(filepath):
                   return
-              if var_prefixes is None:
-                  var_prefixes = []
               with open(filepath, "r", encoding="utf-8") as f:
                   lines = f.readlines()
 
-              removed_vars = set(var_prefixes)
+              removed_vars = set(extra_var_names or [])
               for line in lines:
-                  stripped = line.strip()
-                  is_ui_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
-                  if not stripped.startswith("//") and is_ui_add and any(p in line for p in patterns):
-                      m = re.match(r"^(?:auto|Choice|PopupMultiChoice|CheckBox|Button|View|TextView)\s*\*?\s*([a-zA-Z0-9_]+)\s*=", stripped)
-                      if m:
-                          removed_vars.add(m.group(1) + "->")
-                          removed_vars.add(m.group(1) + ".")
+                  s = line.strip()
+                  if not s.startswith("//") and ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line):
+                      if any(p in line for p in patterns):
+                          m = re.match(r"^(?:auto|Choice|PopupMultiChoice|CheckBox|Button|View|TextView|LinearLayout|TabHolder)\s*\*?\s*([a-zA-Z0-9_]+)\s*=", s)
+                          if m:
+                              removed_vars.add(m.group(1))
 
               new_lines = []
-              in_comment_block = False
-              paren_depth = 0
-              brace_depth = 0
+              in_block = False
+              p_depth = 0
+              b_depth = 0
 
               for line in lines:
-                  stripped = line.strip()
-                  if in_comment_block:
+                  s = line.strip()
+                  if in_block:
                       new_lines.append("// [LITE V2] " + line)
-                      paren_depth += line.count("(") - line.count(")")
-                      brace_depth += line.count("{") - line.count("}")
-                      if paren_depth <= 0 and brace_depth <= 0 and ";" in line:
-                          in_comment_block = False
-                          paren_depth = 0
-                          brace_depth = 0
+                      p_depth += line.count("(") - line.count(")")
+                      b_depth += line.count("{") - line.count("}")
+                      if p_depth <= 0 and b_depth <= 0 and ";" in line:
+                          in_block = False
+                          p_depth = 0
+                          b_depth = 0
                       continue
 
-                  is_ui_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
-                  matches_pattern = is_ui_add and any(p in line for p in patterns)
-                  matches_var = any(stripped.startswith(vp) for vp in removed_vars)
+                  is_add = ("->Add(" in line or "AddTab(" in line or "->AddChoice(" in line)
+                  hit_pattern = is_add and any(p in line for p in patterns)
+                  hit_var = any(re.match(r"^" + re.escape(v) + r"\s*(?:->|\.|=|\()", s) for v in removed_vars)
 
-                  if not stripped.startswith("//") and (matches_pattern or matches_var):
-                      new_lines.append("// [LITE V2] " + line)
-                      paren_depth = line.count("(") - line.count(")")
-                      brace_depth = line.count("{") - line.count("}")
-                      if paren_depth > 0 or brace_depth > 0 or ";" not in line:
-                          in_comment_block = True
+                  if not s.startswith("//") and (hit_pattern or hit_var):
+                      indent = line[:len(line) - len(line.lstrip())]
+                      new_lines.append(f"{indent}(void)0; // [LITE V2] {s}\n")
+                      p_depth = line.count("(") - line.count(")")
+                      b_depth = line.count("{") - line.count("}")
+                      if p_depth > 0 or b_depth > 0 or ";" not in line:
+                          in_block = True
                   else:
                       new_lines.append(line)
 
               with open(filepath, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Interface otimizada com seguranca: {filepath}")
+              print(f"Interface enxugada com protecao de sintaxe: {filepath}")
 
-          # Remove abas Recentes, Homebrew & Demos, e botoes Gold/Sobre/Site
-          comment_ui_calls("UI/MainScreen.cpp", [
+          # 4A. Menu Principal: Remove abas Recentes, Homebrew & Demos, Gold, Sobre e Site
+          strip_ui_statements("UI/MainScreen.cpp", [
               '"Recent"',
+              '"Homebrew"',
+              '"Homebrew & Demos"',
               '"Load..."',
               '"About PPSSPP"',
               '"www.ppsspp.org"',
               '"Buy PPSSPP Gold"',
-              '"Homebrew & Demos"',
               '"Homebrew store"',
               '"How do I get homebrew & demos?"',
               '"How do I get games?"',
-          ], var_prefixes=["gold->", "store->"])
+          ], extra_var_names=["gold", "store", "recentTab", "homebrewTab"])
 
-          # Remove Casinha, SD, Atualizar, Procurar, Grade, Lista, Engrenagem, Fixar e Como obter jogos
-          comment_ui_calls("UI/GameBrowser.cpp", [
+          # 4B. GameBrowser: Remove todos os botoes e icones da barra de pastas (Casinha, SD, Procurar, Grade, Lista, Atualizar, Engrenagem, Fixar, Como obter jogos)
+          strip_ui_statements("UI/GameBrowser.cpp", [
               '"Browse..."',
               '"How do I get games?"',
               '"How do I get homebrew & demos?"',
@@ -322,31 +321,86 @@ jobs:
               "I_HOME",
               "I_SD",
               "I_RELOAD",
+              "I_ARROW_CIRCLE",
               "I_FOLDER_UPLOAD",
               "I_GRID",
               "I_LIST",
               "I_GEAR",
-          ], var_prefixes=["browse->", "store->", "pin->", "unpin->", "homeBtn->", "sdBtn->"])
+          ], extra_var_names=["browse", "store", "pin", "unpin", "homeBtn", "sdBtn", "reloadBtn", "gridBtn", "listBtn"])
 
-          # Troca o nome e versao no canto superior direito do menu principal
+          # Remove tambem qualquer barra superior (topBar_) residual no GameBrowser.cpp para nao sobrar icones soltos
+          if os.path.exists("UI/GameBrowser.cpp"):
+              with open("UI/GameBrowser.cpp", "r", encoding="utf-8") as f:
+                  gb_lines = f.readlines()
+              fixed_gb = []
+              for l in gb_lines:
+                  s = l.strip()
+                  if not s.startswith("//") and ("I_LIST" in l or "I_GRID" in l or "I_RELOAD" in l or "I_ARROW_CIRCLE" in l) and "Add(" in l:
+                      indent = l[:len(l) - len(l.lstrip())]
+                      fixed_gb.append(f"{indent}(void)0; // [LITE V2] {s}\n")
+                  else:
+                      fixed_gb.append(l)
+              with open("UI/GameBrowser.cpp", "w", encoding="utf-8") as f:
+                  f.writelines(fixed_gb)
+
+          # Ajuste no MainScreen.cpp (limpa ponteiros de abas removidas e troca texto de versao)
           if os.path.exists("UI/MainScreen.cpp"):
               with open("UI/MainScreen.cpp", "r", encoding="utf-8") as f:
-                  ms_code = f.read()
-              ms_code = ms_code.replace("PPSSPP_GIT_VERSION", '"PSP PRO LITE V2"')
+                  ms_lines = f.readlines()
+              fixed_ms = []
+              for l in ms_lines:
+                  if "PPSSPP_GIT_VERSION" in l and ("Add(" in l or "TextView" in l or "SetText" in l):
+                      l = l.replace("PPSSPP_GIT_VERSION", '"PSP PRO LITE V2"')
+                  if ("recentTab" in l or "homebrewTab" in l) and not l.strip().startswith("//") and "(void)0;" not in l:
+                      indent = l[:len(l) - len(l.lstrip())]
+                      l = f"{indent}(void)0; // [LITE V2] {l.strip()}\n"
+                  fixed_ms.append(l)
               with open("UI/MainScreen.cpp", "w", encoding="utf-8") as f:
-                  f.write(ms_code)
+                  f.writelines(fixed_ms)
 
-          comment_ui_calls("UI/GameSettingsScreen.cpp", [
-              'AddTab("General"',
-              'AddTab("Networking"',
-              'AddTab("Tools"',
-              '"Enable plugins"',
-              '"Savestate slot backups"',
-              '"Ask for confirmation on load"',
-              '"Memory stick size"',
-          ])
+          # 4C. Configuracoes (UI/GameSettingsScreen.cpp): Remove as abas Geral, Rede e Ferramentas
+          if os.path.exists("UI/GameSettingsScreen.cpp"):
+              with open("UI/GameSettingsScreen.cpp", "r", encoding="utf-8") as f:
+                  gs_lines = f.readlines()
+              fixed_gs = []
+              in_tab_block = False
+              p_depth = 0
+              for l in gs_lines:
+                  s = l.strip()
+                  if in_tab_block:
+                      fixed_gs.append("// [LITE V2] " + l)
+                      p_depth += l.count("(") - l.count(")")
+                      if p_depth <= 0 and ";" in l:
+                          in_tab_block = False
+                          p_depth = 0
+                      continue
 
-          comment_ui_calls("UI/PauseScreen.cpp", [
+                  # Identifica criacao das abas General, Networking e Tools em qualquer formato de chamada AddTab
+                  is_unwanted_tab = (
+                      not s.startswith("//")
+                      and "AddTab(" in l
+                      and any(tab in l for tab in ['"General"', '"Networking"', '"Tools"', 'T("General")', 'T("Networking")', 'T("Tools")'])
+                  )
+                  # Evita tambem erro caso o codigo tente mudar foco para uma dessas abas removidas
+                  is_unwanted_ref = (
+                      not s.startswith("//")
+                      and any(ref in l for ref in ["generalTab", "networkTab", "toolsTab"])
+                      and "->" in l
+                  )
+
+                  if is_unwanted_tab or is_unwanted_ref:
+                      indent = l[:len(l) - len(l.lstrip())]
+                      fixed_gs.append(f"{indent}(void)0; // [LITE V2] {s}\n")
+                      p_depth = l.count("(") - l.count(")")
+                      if p_depth > 0 or ";" not in l:
+                          in_tab_block = True
+                  else:
+                      fixed_gs.append(l)
+              with open("UI/GameSettingsScreen.cpp", "w", encoding="utf-8") as f:
+                  f.writelines(fixed_gs)
+              print("Abas Geral, Rede e Ferramentas removidas de GameSettingsScreen.cpp!")
+
+          strip_ui_statements("UI/PauseScreen.cpp", [
               '"RetroAchievements"',
               '"Achievements"',
               '"Networking"',
